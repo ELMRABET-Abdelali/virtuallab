@@ -3,6 +3,9 @@ on:
   push:
     paths:
       - '.github/workflows/integration.yml'
+      - 'teach.sh'
+      - 'steps/**'
+      - 'scripts/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,6 +13,10 @@ jobs:
   integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [auto, qemu]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -19,6 +26,11 @@ jobs:
           df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
           df -h /
+      - name: Force TCG software emulation for fallback test
+        if: matrix.engine == 'qemu'
+        run: |
+          sudo install -d -m 700 /var/lib/virtuallab
+          echo qemu | sudo tee /var/lib/virtuallab/engine
       - name: Install all ten chapters and verify live services
         run: sudo bash test-lab.sh
       - name: Diagnostics

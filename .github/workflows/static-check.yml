@@ -14,11 +14,14 @@ jobs:
       - name: Bash syntax
         run: |
           set -e
-          for f in *.sh scripts/*.sh; do bash -n "$f"; done
+          for f in *.sh scripts/*.sh steps/*/*.sh; do bash -n "$f"; done
       - name: Browser JavaScript syntax
         run: |
           node --check site/app.js
           node --check site/chapters.js
+          node --check site/lessons.js
+          node --check site/curriculum.js
+          node --check site/practice.js
       - name: Check chapter structure
         run: |
           for n in 01 02 03 04 05 06 07 08 09 10; do test -s "scripts/$n.sh"; done

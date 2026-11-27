@@ -20,3 +20,6 @@ ssh -L 9090:127.0.0.1:9090 -L 8080:10.77.0.20:8080 -L 5905:127.0.0.1:5905 utilis
 Cockpit https://localhost:9090 ; site http://localhost:8080 ; VNC localhost:5905. SFTP = SSH. Bureau optionnel : `sudo env LAB_DESKTOP=1 bash install.sh --chapter 02` ; voir guide pour VNC/RDP. FTPS extension manuelle.
 
 [Guide](GUIDE.md) · [Interface](https://virtuallab-psi.vercel.app) · [Scripts](scripts/). `sudo bash stop.sh` demande l’arrêt des VMs sans effacer leurs données. Anciens scripts Xen et TrueNAS archivés dans scripts/advanced/ ; hors parcours obligatoire. Objectif 3 h non chronométré, TCG peut être plus lent.
+
+## Version pédagogique : pas à pas
+Depuis le dépôt, `sudo bash teach.sh 01` lance le TP 01 avec pauses, explications, commandes et résultats attendus. `sudo bash teach.sh --step 01 02` exécute une seule étape. Le mode `sudo bash install.sh` utilise ces mêmes étapes automatiquement. Consulter [CLASSROOM.md](CLASSROOM.md) et la plateforme pour les commandes manuelles. Le mot de passe de junior, la clé Windows, les transferts et les interfaces graphiques sont des exercices personnels. La nouvelle procédure doit encore être revalidée sur serveur réel. Ne pas exécuter le mode guidé et manuel en parallèle.
