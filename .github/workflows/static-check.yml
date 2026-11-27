@@ -22,6 +22,7 @@ jobs:
           node --check site/lessons.js
           node --check site/curriculum.js
           node --check site/practice.js
+          node --check site/manual.js
       - name: Check chapter structure
         run: |
           for n in 01 02 03 04 05 06 07 08 09 10; do test -s "scripts/$n.sh"; done
