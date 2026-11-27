@@ -32,7 +32,7 @@ jobs:
           sudo install -d -m 700 /var/lib/virtuallab
           echo qemu | sudo tee /var/lib/virtuallab/engine
       - name: Install all ten chapters and verify live services
-        run: sudo bash test-lab.sh
+        run: sudo env LAB_BOOT_TIMEOUT=180 bash test-lab.sh
       - name: Diagnostics
         if: always()
         run: |
