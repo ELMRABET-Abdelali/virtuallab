@@ -9,15 +9,14 @@ trap 'echo "Echec ligne $LINENO : /var/log/virtuallab.log" >&2' ERR
 mode=--core
 [[ $# == 0 ]] || mode=$1
 case "$mode" in
- --core) kvm; order="01 02 05 06 03 04 09 08";;
- --all) kvm; order="01 02 05 06 03 04 09 08 10 07";;
+ --core|--all) order="01 02 05 06 07 03 04 09 08 10";;
  --chapter) [[ $# == 2 && $2 =~ ^(0[1-9]|10)$ ]] || die "Chapitre 01 à 10"; order=$2;;
  --preflight) bash preflight.sh; exit;;
  *) die "Options: --core, --all, --chapter NN, --preflight";;
 esac
 if [[ $mode == --core || $mode == --all ]]; then
  [[ $(awk '/MemTotal/{print $2}' /proc/meminfo) -ge 5500000 ]] || die "6 Gio RAM minimum core"
- [[ $(df -Pk /var/lib | awk 'END{print $4}') -ge 15000000 ]] || die "15 Gio libres minimum"
+ [[ $(df -Pk /var/lib | awk 'END{print $4}') -ge 25000000 ]] || die "25 Gio libres minimum"
 fi
 for n in $order; do echo "=== TP $n ==="; bash "scripts/$n.sh"; done
 if [[ $mode == --core || $mode == --all ]]; then bash check.sh; else echo "Chapitre exécuté. Vérifier avec le guide."; fi

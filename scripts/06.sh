@@ -1,13 +1,15 @@
 #!/bin/bash
 source "$(dirname "$0")/common.sh"
-kvm
+lab_engine
+cpu=qemu64
+[[ $ENGINE != kvm ]] || cpu=host-passthrough
 [[ -f "$I/pc.qcow2" ]] || die "Faire TP05"
 apt-get install -y libvirt-daemon-system libvirt-clients virtinst cockpit-machines virt-manager
 systemctl enable --now libvirtd
 if [[ -f "$D/qemu.pid" ]] && kill -0 "$(cat "$D/qemu.pid")" 2>/dev/null; then
  pid=$(cat "$D/qemu.pid")
  ssh -i "$D/pc.key" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$D/known_hosts" -p 2222 lab@127.0.0.1 sudo poweroff || true
- for i in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+ for i in $(seq 1 120); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
  ! kill -0 "$pid" 2>/dev/null || die "QEMU encore actif"
 fi
 if ! v net-info vl-net >/dev/null 2>&1; then
@@ -26,10 +28,10 @@ fi
 v net-info vl-net | grep -q 'Active:.*yes' || v net-start vl-net
 v net-autostart vl-net
 if ! v dominfo vl-pc >/dev/null 2>&1; then
- virt-install --connect qemu:///system --name vl-pc --memory 2048 --vcpus 2 --cpu host-passthrough \
+ virt-install --connect qemu:///system --name vl-pc --virt-type "$ENGINE" --memory 1536 --vcpus 2 --cpu "$cpu" \
  --import --os-variant generic --disk path="$I/pc.qcow2",format=qcow2,bus=virtio \
- --disk path="$I/seed.iso",device=cdrom --network network=vl-net,model=virtio,mac=52:54:00:77:00:20 \
- --graphics vnc,listen=127.0.0.1,port=5905 --noautoconsole
+ --disk path="$I/seed.iso",device=cdrom,bus=sata --network network=vl-net,model=virtio,mac=52:54:00:77:00:20 \
+ --graphics vnc,listen=127.0.0.1,port=5905 --noautoconsole --wait 0
 fi
 v domstate vl-pc | grep -q running || v start vl-pc
 v autostart vl-pc
