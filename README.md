@@ -22,3 +22,6 @@ sudo env TRUENAS_ISO=/chemin/nas.iso XCP_ISO=/chemin/xcp.iso bash install.sh --a
 sudo bash appliance.sh nas
 ```
 Ou fournir TRUENAS_IMAGE et XCP_IMAGE préinstallées, non distribuées ici. Les scripts définissent les VMs; installation et configuration NAS/Xen à faire et vérifier. Arrêter TrueNAS avant Xen (et repasser sur NFS Linux). Trois heures: objectif avec images et paquets préchargés, non mesuré.
+
+## Plateforme pédagogique
+https://virtuallab-psi.vercel.app — site statique, progression personnelle, pas un moniteur connecté à l'hôte. Déploiement direct Vercel, liaison GitHub à configurer. Les scripts du cours sont consultables dans l'onglet Pratiquer. `sudo bash stop.sh` demande l'arrêt normal des VMs, sans supprimer leurs données.
