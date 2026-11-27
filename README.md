@@ -1,13 +1,27 @@
 # VirtualLab — version légère 8 Go
 Ubuntu 24.04 x86-64, 4 vCPU, 8 Gio RAM, 82 Go SSD. Minimum 25 Gio libres. Version de développement, non testée sur serveur réel. KVM si disponible, QEMU TCG sinon (plus lent). Aucun Docker/Kubernetes/TrueNAS/Xen obligatoire.
 
+## Installation complète en une commande
+Depuis le terminal du serveur, connecté en root :
+
 ```bash
+cd /root && curl -fsSL https://raw.githubusercontent.com/ELMRABET-Abdelali/virtuallab/main/start-virtuallab.sh -o start-virtuallab.sh && bash start-virtuallab.sh
+```
+
+Le script installe les prérequis, clone ou actualise le dépôt existant, exécute les dix TP et leurs vérifications. Rapport : `/var/log/virtuallab-receipt.log`. Ne pas lancer cette installation complète si vous souhaitez construire le projet étape par étape.
+
+## Préparation pour les séances guidées
+Sur une machine neuve, préparer uniquement le dépôt :
+
+```bash
+sudo apt update
+sudo apt install -y git
 git clone https://github.com/ELMRABET-Abdelali/virtuallab.git
 cd virtuallab
 sudo bash preflight.sh
-sudo bash install.sh
-sudo bash check.sh
 ```
+
+Si le dépôt existe déjà : `cd /root/virtuallab && git pull --ff-only`. Démarrer ensuite `sudo bash teach.sh 01`.
 
 `--core` et `--all` exécutent les mêmes dix chapitres. Par étape : `sudo bash install.sh --chapter NN`. Ordre 01 → 02 → 05 → 06 → 07 → 03 → 04 → 09 → 08 → 10.
 
@@ -24,5 +38,3 @@ Cockpit https://localhost:9090 ; site http://localhost:8080 ; VNC localhost:5905
 ## Version pédagogique : pas à pas
 Depuis le dépôt, `sudo bash teach.sh 01` lance le TP 01 avec pauses, explications, commandes et résultats attendus. `sudo bash teach.sh --step 01 02` exécute une seule étape. Le mode `sudo bash install.sh` utilise ces mêmes étapes automatiquement. Consulter [CLASSROOM.md](CLASSROOM.md) et la plateforme pour les commandes manuelles. Le mot de passe de junior, la clé Windows, les transferts et les interfaces graphiques sont des exercices personnels. La nouvelle procédure doit encore être revalidée sur serveur réel. Ne pas exécuter le mode guidé et manuel en parallèle.
 
-## Installation en un seul fichier
-Sur Ubuntu 24.04 neuf, en root : télécharger `start-virtuallab.sh` depuis GitHub puis `bash start-virtuallab.sh`. Le script met à jour le dépôt existant sans le supprimer et exécute la recette complète. Les mots de passe et clés personnelles restent manuels.
