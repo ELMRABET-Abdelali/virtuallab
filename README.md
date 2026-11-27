@@ -23,3 +23,6 @@ Cockpit https://localhost:9090 ; site http://localhost:8080 ; VNC localhost:5905
 
 ## Version pédagogique : pas à pas
 Depuis le dépôt, `sudo bash teach.sh 01` lance le TP 01 avec pauses, explications, commandes et résultats attendus. `sudo bash teach.sh --step 01 02` exécute une seule étape. Le mode `sudo bash install.sh` utilise ces mêmes étapes automatiquement. Consulter [CLASSROOM.md](CLASSROOM.md) et la plateforme pour les commandes manuelles. Le mot de passe de junior, la clé Windows, les transferts et les interfaces graphiques sont des exercices personnels. La nouvelle procédure doit encore être revalidée sur serveur réel. Ne pas exécuter le mode guidé et manuel en parallèle.
+
+## Installation en un seul fichier
+Sur Ubuntu 24.04 neuf, en root : télécharger `start-virtuallab.sh` depuis GitHub puis `bash start-virtuallab.sh`. Le script met à jour le dépôt existant sans le supprimer et exécute la recette complète. Les mots de passe et clés personnelles restent manuels.

@@ -36,6 +36,7 @@ Sur SERVER : sudo passwd junior ; choisir un mot de passe personnel (pas de mot 
 scripts = programmes, logs = journaux, backup = archives. install -d crée les dossiers avec le bon propriétaire.
 
 ```bash
+install -d -o junior -g junior -m 755 /home/junior/WORKSPACE
 install -d -o junior -g junior /home/junior/WORKSPACE/{scripts,logs,backup}
 
 ls -ld /home/junior/WORKSPACE/*
