@@ -1,27 +1,22 @@
-# VirtualLab — de Linux au site web
-Version de développement, non validée sur machine réelle. Ubuntu 24.04 x86-64 dédié au laboratoire.
+# VirtualLab — version légère 8 Go
+Ubuntu 24.04 x86-64, 4 vCPU, 8 Gio RAM, 82 Go SSD. Minimum 25 Gio libres. Version de développement, non testée sur serveur réel. KVM si disponible, QEMU TCG sinon (plus lent). Aucun Docker/Kubernetes/TrueNAS/Xen obligatoire.
 
 ```bash
 git clone https://github.com/ELMRABET-Abdelali/virtuallab.git
 cd virtuallab
 sudo bash preflight.sh
-sudo bash install.sh --core
+sudo bash install.sh
 sudo bash check.sh
 ```
-Core: Ubuntu → accès distant → QEMU → Libvirt → partitions → RAID1 → NFS → PC → LXC/Nginx. 6 Gio RAM/15 Gio libres minimum de précontrôle, 8 Gio/40 Gio conseillés. Complet: 16 Gio/160 Gio et nested KVM. Aucun Docker/Kubernetes. Les images loop sont pédagogiques et ne protègent pas le SSD physique. Ne jamais formater le disque système.
 
-Accès depuis le poste:
+`--core` et `--all` exécutent les mêmes dix chapitres. Par étape : `sudo bash install.sh --chapter NN`. Ordre 01 → 02 → 05 → 06 → 07 → 03 → 04 → 09 → 08 → 10.
+
+Architecture : SERVER = hôte Ubuntu 10.77.0.1 (RAID1 MDADM + NFS) ; PC = VM Ubuntu 10.77.0.20 (1,5 Gio RAM, 2 vCPU, 12 Gio virtuels), conteneur LXC web/Nginx. Les disques loop sur le même SSD ne protègent pas contre sa panne. Utiliser un hôte neuf dédié.
+
+## Accès
 ```bash
 ssh -L 9090:127.0.0.1:9090 -L 8080:10.77.0.20:8080 -L 5905:127.0.0.1:5905 utilisateur@IP_HOTE
 ```
-Cockpit https://localhost:9090 ; site http://localhost:8080 ; VNC localhost:5905. SFTP = SSH. `sudo env LAB_DESKTOP=1 bash install.sh --chapter 02` ajoute XFCE/XRDP/VNC. FTP/FTPS: exercice manuel isolé.
+Cockpit https://localhost:9090 ; site http://localhost:8080 ; VNC localhost:5905. SFTP = SSH. Bureau optionnel : `sudo env LAB_DESKTOP=1 bash install.sh --chapter 02` ; voir guide pour VNC/RDP. FTPS extension manuelle.
 
-Ordre 01 → 02 → 05 → 06 → 03 → 04 → 09 → 08 → 10 → 07. Chaque chapitre: `sudo bash install.sh --chapter NN`. Voir [GUIDE.md](GUIDE.md) et [interface](site/index.html). Pour les appliances:
-```bash
-sudo env TRUENAS_ISO=/chemin/nas.iso XCP_ISO=/chemin/xcp.iso bash install.sh --all
-sudo bash appliance.sh nas
-```
-Ou fournir TRUENAS_IMAGE et XCP_IMAGE préinstallées, non distribuées ici. Les scripts définissent les VMs; installation et configuration NAS/Xen à faire et vérifier. Arrêter TrueNAS avant Xen (et repasser sur NFS Linux). Trois heures: objectif avec images et paquets préchargés, non mesuré.
-
-## Plateforme pédagogique
-https://virtuallab-psi.vercel.app — site statique, progression personnelle, pas un moniteur connecté à l'hôte. Déploiement direct Vercel, liaison GitHub à configurer. Les scripts du cours sont consultables dans l'onglet Pratiquer. `sudo bash stop.sh` demande l'arrêt normal des VMs, sans supprimer leurs données.
+[Guide](GUIDE.md) · [Interface](https://virtuallab-psi.vercel.app) · [Scripts](scripts/). `sudo bash stop.sh` demande l’arrêt des VMs sans effacer leurs données. Anciens scripts Xen et TrueNAS archivés dans scripts/advanced/ ; hors parcours obligatoire. Objectif 3 h non chronométré, TCG peut être plus lent.
