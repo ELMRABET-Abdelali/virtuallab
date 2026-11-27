@@ -37,7 +37,7 @@ qemu-system-x86_64 -name vl-pc-manual -enable-kvm -cpu host -m 2048 -smp 2 \
  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n0,mac=52:54:00:77:00:20 \
  -vnc 127.0.0.1:5 -daemonize -pidfile "$D/qemu.pid"
 for i in $(seq 1 90); do
- if ssh -i "$D/pc.key" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$D/known_hosts" -o ConnectTimeout=3 -p 2222 lab@127.0.0.1 true 2>/dev/null; then exit 0; fi
+ if ssh -i "$D/pc.key" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$D/known_hosts" -o ConnectTimeout=3 -p 2222 lab@127.0.0.1 true 2>/dev/null; then ssh -i "$D/pc.key" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$D/known_hosts" -p 2222 lab@127.0.0.1 sudo cloud-init status --wait; exit 0; fi
  sleep 3
 done
 die "PC QEMU inaccessible"

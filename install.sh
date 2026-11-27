@@ -20,4 +20,4 @@ if [[ $mode == --core || $mode == --all ]]; then
  [[ $(df -Pk /var/lib | awk 'END{print $4}') -ge 15000000 ]] || die "15 Gio libres minimum"
 fi
 for n in $order; do echo "=== TP $n ==="; bash "scripts/$n.sh"; done
-bash check.sh
+if [[ $mode == --core || $mode == --all ]]; then bash check.sh; else echo "Chapitre exécuté. Vérifier avec le guide."; fi

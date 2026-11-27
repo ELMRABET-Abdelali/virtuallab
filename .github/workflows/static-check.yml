@@ -1,0 +1,26 @@
+name: Static checks
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  syntax:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Bash syntax
+        run: |
+          set -e
+          for f in *.sh scripts/*.sh; do bash -n "$f"; done
+      - name: Browser JavaScript syntax
+        run: |
+          node --check site/app.js
+          node --check site/chapters.js
+      - name: Check chapter structure
+        run: |
+          for n in 01 02 03 04 05 06 07 08 09 10; do test -s "scripts/$n.sh"; done
+          test -s GUIDE.md
+          test -s site/index.html
