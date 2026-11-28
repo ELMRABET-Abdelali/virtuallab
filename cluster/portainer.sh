@@ -11,3 +11,9 @@ docker run -d --name vl-portainer --restart=unless-stopped -p 9443:9443 \
   portainer/portainer-ce:lts --admin-password-file /run/portainer-password
 echo "Portainer CE: https://WORKER1_PUBLIC_IP:9443 — admin"
 echo "Read initial password locally: cat /root/vl-cluster-secrets/portainer"
+for i in $(seq 1 20); do
+ if curl -kfsS --max-time 3 https://127.0.0.1:9443/api/status >/dev/null; then echo 'PASS Portainer HTTPS'; exit 0; fi
+ echo "Portainer initialization ($i/20)"; sleep 2
+done
+docker logs --tail 30 vl-portainer
+exit 1

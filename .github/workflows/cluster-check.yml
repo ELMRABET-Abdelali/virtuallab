@@ -1,0 +1,31 @@
+name: Docker and Kubernetes workshop checks
+on:
+  push:
+    paths:
+      - 'cluster/**'
+      - 'cluster-lab.sh'
+      - 'start-cluster.sh'
+      - '.github/workflows/cluster-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Bash and manifests
+        run: |
+          for f in cluster/*.sh cluster-lab.sh start-cluster.sh; do bash -n "$f"; done
+          python3 -c "import yaml; a=list(yaml.safe_load_all(open('cluster/k8s-wordpress.yml'))); assert len(a)==14, len(a)"
+          DB_PASSWORD=example DB_ROOT_PASSWORD=example docker compose -f cluster/compose.yml config --quiet
+          NFS_IP=192.168.50.11 docker stack config -c cluster/swarm.yml >/dev/null
+      - name: Live Compose application
+        run: sudo bash cluster/smoke-compose.sh
+      - if: always()
+        run: |
+          sudo docker compose -p vlcompose --env-file /root/vl-cluster-secrets/compose.env -f cluster/compose.yml ps || true
+          sudo docker compose -p vlcompose --env-file /root/vl-cluster-secrets/compose.env -f cluster/compose.yml down || true
