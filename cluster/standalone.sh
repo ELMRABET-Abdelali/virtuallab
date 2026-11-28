@@ -18,6 +18,11 @@ printf 'MARIADB_ROOT_PASSWORD=%s\nMARIADB_PASSWORD=%s\nMARIADB_DATABASE=wordpres
 docker run -d --name vl-manual-db --network vl-manual --env-file "$p" -v vl-manual-db:/var/lib/mysql mariadb:11.4
 docker run -d --name vl-manual-pma --network vl-manual -e PMA_HOST=vl-manual-db -p 127.0.0.1:8083:80 phpmyadmin:5.2-apache
 curl -fsS --retry 12 --retry-connrefused http://127.0.0.1:8083/ -o /dev/null
+for i in $(seq 1 24); do
+ if docker exec vl-manual-db healthcheck.sh --connect --innodb_initialized; then break; fi
+ echo "MariaDB initializing ($i/24)"; sleep 5
+done
+docker exec vl-manual-db sh -c 'mariadb -uwordpress -p"$MARIADB_PASSWORD" wordpress -e "SELECT DATABASE() AS database_name;"'
 docker ps
 docker network inspect vl-manual --format '{{range .Containers}}{{.Name}} {{end}}'
 docker volume ls

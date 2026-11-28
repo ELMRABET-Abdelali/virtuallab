@@ -27,6 +27,11 @@ kubectl -n vl-wordpress scale deployment/wordpress --replicas=2
 kubectl -n vl-wordpress rollout status deployment/wordpress --timeout=240s
 kubectl -n vl-wordpress get pods -o wide
 kubectl -n vl-wordpress get pvc
+mapfile -t pods < <(kubectl -n vl-wordpress get pods -l app=wordpress -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
+[[ ${#pods[@]} == 2 ]]
+kubectl -n vl-wordpress exec "${pods[0]}" -- sh -c 'echo "VirtualLab RWX proof" > /var/www/html/vl-proof.txt'
+kubectl -n vl-wordpress exec "${pods[1]}" -- grep -Fx 'VirtualLab RWX proof' /var/www/html/vl-proof.txt
+kubectl -n vl-wordpress exec "${pods[0]}" -- rm /var/www/html/vl-proof.txt
 kubectl get pv
 kubectl auth can-i list pods --as=system:serviceaccount:vl-wordpress:observer -n vl-wordpress
 if kubectl auth can-i get secrets --as=system:serviceaccount:vl-wordpress:observer -n vl-wordpress; then echo 'Unexpected secret access'; exit 1; fi

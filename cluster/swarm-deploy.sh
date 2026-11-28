@@ -26,6 +26,12 @@ ready 1
 docker service scale vlwp_wordpress=2 --detach=true
 ready 2
 docker service ps vlwp_wordpress --filter desired-state=running
+probe=$(mktemp /srv/vl-cluster/swarm-wp/vl-proof-XXXXXX.txt)
+trap 'rm -f -- "$probe"' EXIT
+printf 'VirtualLab shared NFS proof\n' > "$probe"
+chmod 644 "$probe"
+curl -fsS --max-time 10 "http://127.0.0.1:8080/$(basename "$probe")" | grep -Fx 'VirtualLab shared NFS proof'
+[[ $(docker service ps vlwp_wordpress --filter desired-state=running --format '{{.Node}}' | sort -u | wc -l) == 2 ]]
 bash proxy.sh swarm
 curl -fsSL --max-time 10 http://127.0.0.1/wp-login.php -o /dev/null
 echo 'PASS Swarm: 2/2 WordPress, 1/1 DB, HTTP proxy'
