@@ -1,0 +1,21 @@
+#!/bin/bash
+set -Eeuo pipefail
+cd "$(dirname "$0")"
+bash docker-install.sh
+bash portainer.sh
+docker volume create vl-apache
+docker run --rm -v vl-apache:/data alpine:3.22 sh -c 'echo "<h1>VirtualLab Docker Apache</h1>" > /data/index.html'
+docker run -d --name vl-apache -p 127.0.0.1:8082:80 -v vl-apache:/usr/local/apache2/htdocs:ro httpd:2.4
+curl -fsS --retry 8 --retry-connrefused http://127.0.0.1:8082/
+docker network create vl-manual
+docker volume create vl-manual-db
+umask 077
+p=/root/vl-cluster-secrets/manual.env
+printf 'MARIADB_ROOT_PASSWORD=%s\nMARIADB_PASSWORD=%s\nMARIADB_DATABASE=wordpress\nMARIADB_USER=wordpress\n' "$(openssl rand -hex 20)" "$(openssl rand -hex 20)" > "$p"
+docker run -d --name vl-manual-db --network vl-manual --env-file "$p" -v vl-manual-db:/var/lib/mysql mariadb:11.4
+docker run -d --name vl-manual-pma --network vl-manual -e PMA_HOST=vl-manual-db -p 127.0.0.1:8083:80 phpmyadmin:5.2-apache
+curl -fsS --retry 12 --retry-connrefused http://127.0.0.1:8083/ -o /dev/null
+docker ps
+docker network inspect vl-manual --format '{{range .Containers}}{{.Name}} {{end}}'
+docker volume ls
+bash smoke-compose.sh

@@ -1,0 +1,55 @@
+version: "3.8"
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD_FILE: /run/secrets/vl_db
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/vl_db_root
+    secrets: [vl_db, vl_db_root]
+    volumes:
+      - /srv/vl-cluster/swarm-db:/var/lib/mysql
+    networks: [backend]
+    deploy:
+      replicas: 1
+      placement:
+        constraints: ["node.labels.vl_db == true"]
+  wordpress:
+    image: wordpress:php8.3-apache
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_PASSWORD_FILE: /run/secrets/vl_db
+    secrets: [vl_db]
+    volumes:
+      - shared:/var/www/html
+    networks: [backend]
+    ports:
+      - target: 80
+        published: 8080
+        protocol: tcp
+        mode: ingress
+    deploy:
+      replicas: 1
+      placement:
+        max_replicas_per_node: 1
+      update_config:
+        parallelism: 1
+        order: stop-first
+networks:
+  backend:
+    driver: overlay
+volumes:
+  shared:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: "addr=${NFS_IP},rw,nfsvers=4"
+      device: ":/srv/vl-cluster/swarm-wp"
+secrets:
+  vl_db:
+    external: true
+  vl_db_root:
+    external: true

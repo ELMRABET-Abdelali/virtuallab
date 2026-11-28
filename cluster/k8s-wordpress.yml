@@ -1,0 +1,213 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vl-wordpress
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: vl-nfs
+provisioner: nfs.csi.k8s.io
+parameters:
+  server: __MASTER__
+  share: /srv/vl-cluster/k8s-wp
+reclaimPolicy: Retain
+volumeBindingMode: Immediate
+mountOptions:
+  - nfsvers=4.1
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wordpress
+  namespace: vl-wordpress
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: vl-nfs
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: vl-local
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: vl-db-local
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: vl-local
+  local:
+    path: /srv/vl-cluster/k8s-db
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [vl-worker1]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: db
+  namespace: vl-wordpress
+spec:
+  storageClassName: vl-local
+  volumeName: vl-db-local
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wordpress
+  namespace: vl-wordpress
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: observer
+  namespace: vl-wordpress
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: observer
+  namespace: vl-wordpress
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: observer
+  namespace: vl-wordpress
+subjects:
+  - kind: ServiceAccount
+    name: observer
+    namespace: vl-wordpress
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: observer
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: db
+  namespace: vl-wordpress
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: db}
+  template:
+    metadata:
+      labels: {app: db}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: db
+          image: mariadb:11.4
+          env:
+            - {name: MARIADB_DATABASE, value: wordpress}
+            - {name: MARIADB_USER, value: wordpress}
+            - name: MARIADB_PASSWORD
+              valueFrom: {secretKeyRef: {name: db-credentials, key: password}}
+            - name: MARIADB_ROOT_PASSWORD
+              valueFrom: {secretKeyRef: {name: db-credentials, key: root}}
+          ports:
+            - {containerPort: 3306}
+          readinessProbe:
+            exec:
+              command: ["healthcheck.sh", "--connect", "--innodb_initialized"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+          volumeMounts:
+            - {name: db, mountPath: /var/lib/mysql}
+      volumes:
+        - name: db
+          persistentVolumeClaim: {claimName: db}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: vl-wordpress
+spec:
+  selector: {app: db}
+  ports:
+    - {port: 3306, targetPort: 3306}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wordpress
+  namespace: vl-wordpress
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: wordpress}
+  template:
+    metadata:
+      labels: {app: wordpress}
+    spec:
+      serviceAccountName: wordpress
+      automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: {app: wordpress}
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: wordpress
+          image: wordpress:php8.3-apache
+          env:
+            - {name: WORDPRESS_DB_HOST, value: "db:3306"}
+            - {name: WORDPRESS_DB_NAME, value: wordpress}
+            - {name: WORDPRESS_DB_USER, value: wordpress}
+            - name: WORDPRESS_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: db-credentials, key: password}}
+          ports:
+            - {containerPort: 80}
+          readinessProbe:
+            httpGet: {path: /wp-login.php, port: 80}
+            initialDelaySeconds: 8
+            periodSeconds: 5
+            failureThreshold: 12
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+          volumeMounts:
+            - {name: wordpress, mountPath: /var/www/html}
+      volumes:
+        - name: wordpress
+          persistentVolumeClaim: {claimName: wordpress}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wordpress
+  namespace: vl-wordpress
+spec:
+  type: NodePort
+  selector: {app: wordpress}
+  ports:
+    - {port: 80, targetPort: 80, nodePort: 30080}
