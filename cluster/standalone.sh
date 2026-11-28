@@ -2,6 +2,9 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")"
 bash docker-install.sh
+for name in vl-portainer vl-apache vl-manual-db vl-manual-pma; do
+ if docker container inspect "$name" >/dev/null 2>&1; then echo "Existing lab container: $name; use manual steps, no deletion"; exit 1; fi
+done
 bash portainer.sh
 docker volume create vl-apache
 docker run --rm -v vl-apache:/data alpine:3.22 sh -c 'echo "<h1>VirtualLab Docker Apache</h1>" > /data/index.html'

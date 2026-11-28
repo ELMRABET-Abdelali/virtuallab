@@ -1,6 +1,6 @@
 #!/bin/bash
 set -Eeuo pipefail
-[[ $EUID == 0 && $# == 4 ]] || { echo 'Usage: bash start-cluster.sh docker|k8s MASTER_PRIVATE WORKER1_PRIVATE WORKER2_PRIVATE'; exit 2; }
+[[ $EUID == 0 && $# == 4 ]] || { echo 'Usage: bash start-cluster.sh docker|swarm|k8s MASTER_PRIVATE WORKER1_PRIVATE WORKER2_PRIVATE'; exit 2; }
 apt-get update
 apt-get install -y git openssh-client python3 ca-certificates curl
 repo=https://github.com/ELMRABET-Abdelali/virtuallab.git

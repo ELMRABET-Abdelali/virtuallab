@@ -5,6 +5,7 @@ on:
       - 'cluster/**'
       - 'cluster-lab.sh'
       - 'start-cluster.sh'
+      - 'start-docker.sh'
       - '.github/workflows/cluster-check.yml'
   workflow_dispatch:
 permissions:
@@ -19,7 +20,7 @@ jobs:
           persist-credentials: false
       - name: Bash and manifests
         run: |
-          for f in cluster/*.sh cluster-lab.sh start-cluster.sh; do bash -n "$f"; done
+          for f in cluster/*.sh cluster-lab.sh start-cluster.sh start-docker.sh; do bash -n "$f"; done
           python3 -c "import yaml; a=list(yaml.safe_load_all(open('cluster/k8s-wordpress.yml'))); assert len(a)==14, len(a)"
           DB_PASSWORD=example DB_ROOT_PASSWORD=example docker compose -f cluster/compose.yml config --quiet
           NFS_IP=192.168.50.11 docker stack config -c cluster/swarm.yml >/dev/null

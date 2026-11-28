@@ -2,9 +2,9 @@
 # Run only on the dedicated future control-plane. No credentials in Git.
 set -Eeuo pipefail
 cd "$(dirname "$0")"
-[[ $EUID == 0 && $# == 4 ]] || { echo 'Usage: bash cluster-lab.sh docker|k8s MASTER_PRIVATE_IP WORKER1_PRIVATE_IP WORKER2_PRIVATE_IP'; exit 2; }
+[[ $EUID == 0 && $# == 4 ]] || { echo 'Usage: bash cluster-lab.sh docker|swarm|k8s MASTER_PRIVATE_IP WORKER1_PRIVATE_IP WORKER2_PRIVATE_IP'; exit 2; }
 phase=$1; master=$2; w1=$3; w2=$4
-[[ $phase == docker || $phase == k8s ]] || exit 2
+[[ $phase == docker || $phase == swarm || $phase == k8s ]] || exit 2
 python3 - "$master" "$w1" "$w2" <<'PY'
 import ipaddress,sys
 ips=[ipaddress.IPv4Address(x) for x in sys.argv[1:]]
@@ -34,9 +34,13 @@ r(){ local ip=$1; shift; remote "$ip" "cd /root/vl-cluster/cluster && $*"; }
 hostnamectl set-hostname vl-master
 remote "$w1" 'hostnamectl set-hostname vl-worker1'
 remote "$w2" 'hostnamectl set-hostname vl-worker2'
-if [[ $phase == docker ]]; then
+if [[ $phase == docker || $phase == swarm ]]; then
+ if [[ $phase == docker ]]; then
  echo '=== Docker / Portainer / manual containers / Compose on worker1 ==='
  r "$w1" 'bash standalone.sh'
+ else
+ r "$w1" 'bash docker-install.sh'
+ fi
  echo '=== Docker on worker2 ==='
  r "$w2" 'bash docker-install.sh'
  echo '=== Swarm private network ==='
@@ -48,7 +52,7 @@ if [[ $phase == docker ]]; then
  remote "$w1" 'docker node ls'
  r "$w1" "bash swarm-deploy.sh $w1"
  echo 'Swarm ready. Browse worker1 PUBLIC IP on port 80. Portainer on 9443 (admin source only).'
- echo "Portainer password: ssh root@$w1 'cat /root/vl-cluster-secrets/portainer' (from master)"
+ echo "Portainer password (if installed): ssh -i $key root@$w1 'cat /root/vl-cluster-secrets/portainer' (from master)"
 else
  echo '=== Switch dedicated lab workers from Swarm to Kubernetes ==='
  # Only leave a swarm created by this lab. No global prune or deletion of volumes.
