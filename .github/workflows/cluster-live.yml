@@ -1,0 +1,33 @@
+name: Full three-VM Swarm to Kubernetes integration
+on:
+  push:
+    paths:
+      - 'cluster/ci-three-vm.sh'
+      - '.github/workflows/cluster-live.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  multi-vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify shell syntax
+        run: |
+          for f in cluster/*.sh cluster-lab.sh start-cluster.sh start-docker.sh; do bash -n "$f"; done
+      - name: Create disposable machines and run both real workshops
+        run: sudo bash cluster/ci-three-vm.sh
+      - name: Diagnostics
+        if: always()
+        run: |
+          sudo virsh -c qemu:///system list --all || true
+          free -h
+          df -h /
+          if sudo test -f /root/vl-cluster-ci/id; then
+            for ip in 192.168.50.10 192.168.50.11 192.168.50.12; do
+              sudo ssh -i /root/vl-cluster-ci/id -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/vl-cluster-ci/known_hosts root@$ip 'hostname; systemctl is-active docker containerd kubelet || true; if command -v docker >/dev/null && systemctl is-active --quiet docker; then docker ps; fi; if test -f /etc/kubernetes/admin.conf; then kubectl get nodes -o wide; kubectl get pods -A; kubectl get pvc -A; fi' || true
+            done
+          fi
