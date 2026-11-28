@@ -1,0 +1,422 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VirtualLab — Kubernetes</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/cluster.css"></head><body data-phase="k8s"><header><a class="brand" href="/K8S"><span class="logo">K8</span> Kubernetes</a><span class="label">ATELIER INDÉPENDANT</span><a class="repo" href="https://github.com/ELMRABET-Abdelali/virtuallab/tree/main/cluster">GitHub ↗</a></header><div class="layout"><aside><p class="eyebrow">PARCOURS PRATIQUE</p><nav><a href="#setup">Installation automatique</a><a href="#network">Réseau et ports</a><a href="#step-1"><span>01</span>Préparer les 3 VM</a><a href="#step-2"><span>02</span>Quitter Swarm et désactiver Docker</a><a href="#step-3"><span>03</span>Installer containerd et kubeadm</a><a href="#step-4"><span>04</span>Initialiser le master + Flannel</a><a href="#step-5"><span>05</span>Joindre les deux workers</a><a href="#step-6"><span>06</span>Stockage NFS, CSI et PVC</a><a href="#step-7"><span>07</span>Déployer WordPress avec YAML</a><a href="#step-8"><span>08</span>RBAC et services</a><a href="#step-9"><span>09</span>Load balancing et persistance</a><a href="/docker">← Docker</a></nav><div class="progress"><span id="progressText">0 / 9</span><progress id="progressBar" max="9" value="0"></progress><small>Suivi personnel, non connecté au serveur.</small></div></aside><main><div class="hero"><p class="eyebrow">VIRTUALLAB · KUBERNETES</p><h1>Trois nœuds.<br>Une application distribuée.</h1><p>Réutiliser les deux workers Swarm, installer kubeadm, containerd, Flannel et CSI NFS, puis WordPress avec RBAC et deux réplicas.</p><a class="primary" href="#setup">Commencer →</a></div><div class="card"><h2>Architecture finale</h2><svg viewBox="0 0 660 270" class="architecture" role="img" aria-label="Architecture réseau Kubernetes"><rect x="200" y="5" width="260" height="36" rx="7" fill="#e5eefb" stroke="#8daed7"/><text x="330" y="28" text-anchor="middle">IP publique MASTER :80</text><path d="M330 41V58" stroke="#5684a8" stroke-width="2"/><rect x="95" y="58" width="470" height="52" rx="8" fill="#e5eefb" stroke="#8daed7"/><text x="330" y="79" text-anchor="middle" font-weight="bold">MASTER · API · Nginx · NFS CSI</text><text x="330" y="99" text-anchor="middle">VPC privé · Flannel / NodePort · NFS partagé</text><path d="M330 110V130H165V145M330 130H495V145" stroke="#5684a8" fill="none" stroke-width="2"/><rect x="8" y="145" width="307" height="108" rx="8" fill="#edf7ef" stroke="#87b398"/><text x="20" y="167" font-weight="bold">WORKER1 · containerd</text><rect x="20" y="180" width="283" height="27" rx="4" fill="white"/><text x="30" y="199">WordPress 1 · fichiers partagés</text><rect x="20" y="215" width="283" height="27" rx="4" fill="#fff3df"/><text x="30" y="234">MariaDB · disque local</text><rect x="345" y="145" width="307" height="108" rx="8" fill="#edf7ef" stroke="#87b398"/><text x="357" y="167" font-weight="bold">WORKER2 · containerd</text><rect x="357" y="180" width="283" height="27" rx="4" fill="white"/><text x="367" y="199">WordPress 2 · fichiers partagés</text><text x="498" y="235" text-anchor="middle">Réseau interne uniquement</text></svg><p>Une IP publique pour le site, réseau cluster privé. Deux réplicas WordPress ; pas de haute disponibilité de la base, du NFS ou du control plane.</p></div><section id="network"><div class="card"><h2>Akamai : réseau et pare-feu</h2><p>Créer 3 VM Ubuntu 24.04 x86-64 dans la même région et le même VPC (exemple 192.168.50.0/24). Chaque VM doit avoir accès sortant Internet. 2 vCPU / 4 Go RAM / 40 Go disque minimum conseillés chacune ; worker1 8 Go préférable pour la DB. Les IP sont des exemples, remplacer par les vraies IP VPC.</p><div class="nodes"><div><b>MASTER</b><small>192.168.50.10</small></div><div><b>WORKER1</b><small>192.168.50.11</small></div><div><b>WORKER2</b><small>192.168.50.12</small></div></div><p>Cloud Firewall : entrée DROP, sortie ACCEPT. Autoriser le trafic entre les 3 IP privées sur le VPC dédié (option simple), ou les ports suivants. Appliquer aussi aux règles IPv6. Ne pas ouvrir les ports cluster à 0.0.0.0/0.</p><div class="tablewrap"><table><tr><th>Port</th><th>Destination</th><th>Source</th></tr><tr><td>22 TCP</td><td>3 VM</td><td>IP enseignant /32 ; master privé vers workers</td></tr><tr><td>9443 TCP</td><td>worker1</td><td>IP enseignant /32 seulement</td></tr><tr><td>80 TCP</td><td>worker1 en Swarm, master en K8s</td><td>Public pour démo ; fermer ancien accès</td></tr><tr><td>2377 TCP</td><td>Swarm manager</td><td>worker2 privé</td></tr><tr><td>7946 TCP/UDP, 4789 UDP</td><td>Swarm</td><td>2 nœuds privés</td></tr><tr><td>6443 TCP</td><td>master</td><td>workers privés</td></tr><tr><td>10250 TCP</td><td>3 nœuds K8s</td><td>nœuds privés</td></tr><tr><td>8472 UDP</td><td>3 nœuds K8s</td><td>nœuds privés (Flannel)</td></tr><tr><td>2049 TCP</td><td>NFS actif</td><td>nœuds privés</td></tr><tr><td>30080 TCP</td><td>workers K8s</td><td>master privé</td></tr><tr><td>8080 TCP</td><td>Swarm</td><td>local/privé uniquement</td></tr></table></div><p class="muted">etcd 2379–2380, scheduler 10259, controller 10257 locaux au master unique. Ne jamais exposer 3306, NFS, API K8s, overlay ou NodePort. Les règles VPC filtrent parfois le trafic privé aussi. Docker peut contourner certaines règles UFW ; utiliser le firewall cloud. Démo HTTP seulement : TLS à configurer séparément. <a href="https://techdocs.akamai.com/cloud-computing/docs/vpc">Akamai VPC</a> · <a href="https://techdocs.akamai.com/cloud-computing/docs/cloud-firewall">Cloud Firewall</a>.</p></div></section><section class="card" id="setup"><h2>Installation automatique</h2><p>Sur MASTER, après le TP Swarm ou avec des workers neufs. L'automate quitte uniquement le Swarm du labo, conserve les données et crée une nouvelle installation WordPress. Pas de migration automatique.</p><p>Entrer les IP privées VPC réelles, puis copier la commande sur MASTER en root. Au premier lancement, autoriser la clé SSH du master sur les workers (ssh-copy-id si mot de passe autorisé ; sinon via console). Aucune clé privée n'est envoyée à GitHub.</p><div class="ipform"><label>Master IP privée<input id="master" value="192.168.50.10"></label><label>Worker1 IP privée<input id="w1" value="192.168.50.11"></label><label>Worker2 IP privée<input id="w2" value="192.168.50.12"></label></div><div class="code"><button class="copy">Copier</button><pre id="generated">cd /root &amp;&amp; curl -fsSL https://raw.githubusercontent.com/ELMRABET-Abdelali/virtuallab/main/start-cluster.sh -o start-cluster.sh &amp;&amp; bash start-cluster.sh k8s 192.168.50.10 192.168.50.11 192.168.50.12</pre></div><p id="iperror" class="muted"></p><p class="muted">Scripts pour machines dédiées. Ne pas relancer aveuglément après une initialisation partielle. Tests multi-VM réels à effectuer sur Akamai. Les téléchargements et versions peuvent varier.</p></section><section class="lesson-step" id="step-1"><div class="step-heading"><span class="step-number">1</span><div><p class="eyebrow">ÉTAPE 1 / 9</p><h2>Préparer les 3 VM</h2></div></div><p>Le master héberge le control plane, les deux autres exécutent les workloads. Réutiliser les workers du TP Swarm.</p><div class="place">MASTER + WORKER1 + WORKER2</div><h3>Vérifier chaque VM</h3><div class="code"><button class="copy" type="button">Copier</button><pre>hostname
+ip -br addr
+free -h
+lsblk
+ip route</pre></div><h3>Cloner le dépôt sur chaque VM en mode manuel</h3><div class="code"><button class="copy" type="button">Copier</button><pre>apt update
+apt install -y git curl ca-certificates
+if [ -d /root/virtuallab/.git ]; then
+  git -C /root/virtuallab pull --ff-only
+else
+  git clone https://github.com/ELMRABET-Abdelali/virtuallab.git /root/virtuallab
+fi
+cd /root/virtuallab/cluster</pre></div><div class="expected"><strong>Résultat attendu</strong><p>3 IP privées distinctes ; Ubuntu 24.04. Exemple 192.168.50.0/24. Ne pas chevaucher les réseaux Pods 10.244.0.0/16, Services 10.96.0.0/12 ni Docker.</p></div><label class="confirm"><input type="checkbox" data-step="1"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-2"><div class="step-heading"><span class="step-number">2</span><div><p class="eyebrow">ÉTAPE 2 / 9</p><h2>Quitter Swarm et désactiver Docker</h2></div></div><p>Le script automatique contrôle l&#39;identité du Swarm et refuse les autres stacks ou conteneurs actifs. Les données restent en place ; pas de migration automatique.</p><div class="place">WORKER1 puis WORKER2</div><h3>Sur worker1 : vérifier et retirer seulement la stack du TP</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker stack ls
+docker service ls
+docker stack rm vlwp
+docker service ls
+# Attendre la disparition des services.</pre></div><h3>Worker2 : quitter</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker swarm leave
+docker ps</pre></div><h3>Worker1 : quitter après worker2</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker swarm leave --force
+docker stop vl-portainer
+docker ps
+# Uniquement si aucun autre conteneur actif :
+systemctl disable --now docker.socket docker.service
+systemctl stop nginx
+systemctl disable nginx
+mv /etc/exports.d/vl-swarm-wp.exports /etc/exports.d/vl-swarm-wp.exports.disabled
+exportfs -ra</pre></div><h3>Worker2 : désactiver Docker si aucun conteneur actif</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker ps
+systemctl disable --now docker.socket docker.service</pre></div><div class="expected"><strong>Résultat attendu</strong><p>Swarm inactif, données conservées, Docker Engine arrêté. Ne pas utiliser docker system prune. Containerd reste disponible.</p></div><label class="confirm"><input type="checkbox" data-step="2"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-3"><div class="step-heading"><span class="step-number">3</span><div><p class="eyebrow">ÉTAPE 3 / 9</p><h2>Installer containerd et kubeadm</h2></div></div><p>Kubelet utilise le runtime containerd via CRI. Version de cours Kubernetes 1.35, cgroup systemd, swap désactivée, forwarding et modules réseau.</p><div class="place">LES TROIS MACHINES · root</div><h3>Préparer le noyau (extrait explicatif)</h3><div class="code"><button class="copy" type="button">Copier</button><pre>swapoff -a
+modprobe overlay
+modprobe br_netfilter
+sysctl -w net.ipv4.ip_forward=1
+sysctl -w net.bridge.bridge-nf-call-iptables=1</pre></div><h3>Installer la configuration persistante</h3><div class="code"><button class="copy" type="button">Copier</button><pre>cd /root/virtuallab/cluster
+bash kube-install.sh IP_PRIVEE_DE_CETTE_MACHINE
+kubeadm version
+containerd --version
+crictl --runtime-endpoint unix:///run/containerd/containerd.sock info</pre></div><div class="expected"><strong>Résultat attendu</strong><p>containerd actif et CRI fonctionnel ; kubeadm 1.35.x. Kubelet peut redémarrer avant init/join.</p></div><details><summary>Fichier complet : kube-install.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/kube-install.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+source /etc/os-release
+[[ $EUID == 0 &amp;&amp; $ID == ubuntu &amp;&amp; $VERSION_ID == 24.04 ]]
+ipaddr=${1:?private node IP required}
+export DEBIAN_FRONTEND=noninteractive
+if systemctl is-active --quiet docker; then echo &quot;Stop Docker/Swarm first&quot;; exit 1; fi
+swapoff -a
+# Disable swap persistently on these dedicated lab VMs.
+cp -an /etc/fstab /etc/fstab.vl-before-k8s
+sed -i -E &#39;/^[[:space:]]*#/! { /[[:space:]]swap[[:space:]]/s/^/# vl-k8s /; }&#39; /etc/fstab
+printf &#39;overlay\nbr_netfilter\n&#39; &gt; /etc/modules-load.d/vl-k8s.conf
+modprobe overlay
+modprobe br_netfilter
+cat &gt; /etc/sysctl.d/99-vl-k8s.conf &lt;&lt;&#39;EOF&#39;
+net.bridge.bridge-nf-call-iptables = 1
+net.bridge.bridge-nf-call-ip6tables = 1
+net.ipv4.ip_forward = 1
+EOF
+sysctl --system &gt;/dev/null
+apt-get update
+apt-get install -y ca-certificates curl gpg nfs-common
+if ! command -v containerd &gt;/dev/null; then apt-get install -y containerd; fi
+install -d /etc/containerd /etc/apt/keyrings
+[[ ! -f /etc/containerd/config.toml ]] || cp -an /etc/containerd/config.toml /etc/containerd/config.toml.vl-original
+containerd config default &gt; /etc/containerd/config.toml
+sed -i &#39;s/SystemdCgroup = false/SystemdCgroup = true/g&#39; /etc/containerd/config.toml
+grep -q &#39;SystemdCgroup = true&#39; /etc/containerd/config.toml
+systemctl enable --now containerd
+systemctl restart containerd
+curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.35/deb/Release.key | gpg --batch --yes --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+echo &#39;deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.35/deb/ /&#39; &gt; /etc/apt/sources.list.d/kubernetes.list
+apt-get update
+apt-get install -y kubelet kubeadm kubectl
+apt-mark hold kubelet kubeadm kubectl
+printf &#39;KUBELET_EXTRA_ARGS=--node-ip=%s\n&#39; &quot;$ipaddr&quot; &gt; /etc/default/kubelet
+systemctl enable kubelet
+kubeadm version
+containerd --version
+crictl --runtime-endpoint unix:///run/containerd/containerd.sock info &gt;/dev/null
+</pre></div></details><label class="confirm"><input type="checkbox" data-step="3"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-4"><div class="step-heading"><span class="step-number">4</span><div><p class="eyebrow">ÉTAPE 4 / 9</p><h2>Initialiser le master + Flannel</h2></div></div><p>kubeadm crée API, etcd, scheduler, controller-manager. Flannel VXLAN connecte les Pods sur le réseau privé.</p><div class="place">MASTER · root</div><h3>Initialiser une seule fois</h3><div class="code"><button class="copy" type="button">Copier</button><pre>hostnamectl set-hostname vl-master
+cd /root/virtuallab/cluster
+bash kube-master.sh MASTER_PRIVATE_IP</pre></div><h3>Observer les composants et générer la commande join</h3><div class="code"><button class="copy" type="button">Copier</button><pre>kubectl get nodes -o wide
+kubectl get pods -A
+kubectl -n kube-flannel get daemonset
+kubeadm token create --ttl 30m --print-join-command</pre></div><div class="expected"><strong>Résultat attendu</strong><p>vl-master présent, composants control plane actifs ; commande join confidentielle, valide 30 min.</p></div><details><summary>Fichier complet : kube-master.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/kube-master.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+ipaddr=${1:?}
+[[ ! -e /etc/kubernetes/admin.conf ]] || { echo &#39;Existing control plane; refusing reinitialization&#39;; exit 1; }
+kubeadm init --node-name vl-master --apiserver-advertise-address &quot;$ipaddr&quot; --control-plane-endpoint &quot;$ipaddr:6443&quot; --pod-network-cidr 10.244.0.0/16 --cri-socket unix:///run/containerd/containerd.sock --skip-token-print
+install -d -m 700 /root/.kube
+install -m 600 /etc/kubernetes/admin.conf /root/.kube/config
+export KUBECONFIG=/etc/kubernetes/admin.conf
+curl -fsSL --retry 2 https://github.com/flannel-io/flannel/releases/download/v0.28.6/kube-flannel.yml -o /tmp/vl-flannel.yml
+kubectl apply -f /tmp/vl-flannel.yml
+# Force the VXLAN transport onto the private node IP, not the public NIC.
+kubectl -n kube-flannel patch daemonset kube-flannel-ds --type strategic -p &#39;{&quot;spec&quot;:{&quot;template&quot;:{&quot;spec&quot;:{&quot;containers&quot;:[{&quot;name&quot;:&quot;kube-flannel&quot;,&quot;args&quot;:[&quot;--ip-masq&quot;,&quot;--kube-subnet-mgr&quot;,&quot;--iface=$(NODE_IP)&quot;],&quot;env&quot;:[{&quot;name&quot;:&quot;NODE_IP&quot;,&quot;valueFrom&quot;:{&quot;fieldRef&quot;:{&quot;fieldPath&quot;:&quot;status.hostIP&quot;}}}]}]}}}}&#39;
+kubectl get nodes -o wide
+</pre></div></details><label class="confirm"><input type="checkbox" data-step="4"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-5"><div class="step-heading"><span class="step-number">5</span><div><p class="eyebrow">ÉTAPE 5 / 9</p><h2>Joindre les deux workers</h2></div></div><p>Chaque worker rejoint l&#39;API privée avec le jeton et le hash CA. Noms fixes pour identifier les nœuds et le PV local.</p><div class="place">WORKER1, WORKER2 puis MASTER</div><h3>Worker1</h3><div class="code"><button class="copy" type="button">Copier</button><pre>hostnamectl set-hostname vl-worker1
+# Copier la commande kubeadm join du master et ajouter :
+# --node-name vl-worker1 --cri-socket unix:///run/containerd/containerd.sock</pre></div><h3>Worker2</h3><div class="code"><button class="copy" type="button">Copier</button><pre>hostnamectl set-hostname vl-worker2
+# Copier la commande kubeadm join du master et ajouter :
+# --node-name vl-worker2 --cri-socket unix:///run/containerd/containerd.sock</pre></div><h3>Master : attendre Ready</h3><div class="code"><button class="copy" type="button">Copier</button><pre>kubectl wait --for=condition=Ready node/vl-master node/vl-worker1 node/vl-worker2 --timeout=240s
+kubectl get nodes -o wide
+kubectl get pods -A</pre></div><div class="expected"><strong>Résultat attendu</strong><p>3 nœuds Ready ; Flannel et CoreDNS opérationnels. Master réservé au control plane.</p></div><label class="confirm"><input type="checkbox" data-step="5"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-6"><div class="step-heading"><span class="step-number">6</span><div><p class="eyebrow">ÉTAPE 6 / 9</p><h2>Stockage NFS, CSI et PVC</h2></div></div><p>Le pilote CSI provisionne dynamiquement un PV pour le PVC WordPress RWX. MariaDB utilise un PV local RWO sur worker1.</p><div class="place">MASTER + WORKER1</div><h3>Worker1 : dossier de la base</h3><div class="code"><button class="copy" type="button">Copier</button><pre>install -d -m 755 /srv/vl-cluster/k8s-db</pre></div><h3>Master : serveur NFS et pilote CSI</h3><div class="code"><button class="copy" type="button">Copier</button><pre>cd /root/virtuallab/cluster
+bash nfs.sh /srv/vl-cluster/k8s-wp MASTER_PRIVATE_IP WORKER1_PRIVATE_IP WORKER2_PRIVATE_IP
+curl -fsSL https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/v4.12.1/deploy/install-driver.sh -o /tmp/vl-nfs-csi.sh
+bash /tmp/vl-nfs-csi.sh v4.12.1
+kubectl -n kube-system rollout status deployment/csi-nfs-controller --timeout=180s
+kubectl -n kube-system rollout status daemonset/csi-nfs-node --timeout=180s
+kubectl get csidriver</pre></div><div class="expected"><strong>Résultat attendu</strong><p>nfs.csi.k8s.io disponible. no_root_squash limité aux 3 IP de confiance pour les changements de propriétaire ; jamais Internet. La taille demandée d&#39;un PVC NFS n&#39;est pas un quota.</p></div><details><summary>Fichier complet : nfs.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/nfs.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+export DEBIAN_FRONTEND=noninteractive
+dir=${1:?} ; shift
+[[ $dir == /srv/vl-cluster/swarm-wp || $dir == /srv/vl-cluster/k8s-wp ]]
+[[ $# == 2 || $# == 3 ]]
+apt-get update
+apt-get install -y nfs-kernel-server nfs-common
+install -d -m 755 &quot;$dir&quot; /etc/exports.d
+# no_root_squash is deliberately limited to these dedicated lab node IPs:
+# the WordPress entrypoint and CSI need to manage file ownership.
+{ printf &#39;%s&#39; &quot;$dir&quot;; for peer in &quot;$@&quot;; do printf &#39; %s(rw,sync,no_subtree_check,no_root_squash)&#39; &quot;$peer&quot;; done; printf &#39;\n&#39;; } &gt; &quot;/etc/exports.d/vl-$(basename &quot;$dir&quot;).exports&quot;
+systemctl enable --now nfs-server
+exportfs -ra
+exportfs -v
+</pre></div></details><label class="confirm"><input type="checkbox" data-step="6"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-7"><div class="step-heading"><span class="step-number">7</span><div><p class="eyebrow">ÉTAPE 7 / 9</p><h2>Déployer WordPress avec YAML</h2></div></div><p>Namespace, StorageClass, PVC, PV local, ServiceAccount, Role, RoleBinding, Deployment, Service. Secrets DB générés hors Git ; WordPress 1 puis 2 réplicas.</p><div class="place">MASTER · root</div><h3>Lire le YAML et déployer</h3><div class="code"><button class="copy" type="button">Copier</button><pre>cd /root/virtuallab/cluster
+cat k8s-wordpress.yml
+bash kube-deploy.sh MASTER_PRIVATE_IP WORKER1_PRIVATE_IP WORKER2_PRIVATE_IP</pre></div><h3>Vérifier</h3><div class="code"><button class="copy" type="button">Copier</button><pre>kubectl -n vl-wordpress get deploy,pods,svc,pvc -o wide
+kubectl get pv
+kubectl get storageclass
+kubectl -n vl-wordpress get events --sort-by=.lastTimestamp</pre></div><div class="expected"><strong>Résultat attendu</strong><p>2 Pods WordPress sur workers différents ; DB unique ; PVC wordpress Bound avec PV NFS dynamique ; PVC db Bound avec PV local. Le script prouve le RWX en écrivant dans un Pod puis en lisant dans l&#39;autre.</p></div><details><summary>Fichier complet : k8s-wordpress.yml</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/k8s-wordpress.yml">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>apiVersion: v1
+kind: Namespace
+metadata:
+  name: vl-wordpress
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: vl-nfs
+provisioner: nfs.csi.k8s.io
+parameters:
+  server: __MASTER__
+  share: /srv/vl-cluster/k8s-wp
+reclaimPolicy: Retain
+volumeBindingMode: Immediate
+mountOptions:
+  - nfsvers=4.1
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wordpress
+  namespace: vl-wordpress
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: vl-nfs
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: vl-local
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: vl-db-local
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: vl-local
+  local:
+    path: /srv/vl-cluster/k8s-db
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [vl-worker1]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: db
+  namespace: vl-wordpress
+spec:
+  storageClassName: vl-local
+  volumeName: vl-db-local
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wordpress
+  namespace: vl-wordpress
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: observer
+  namespace: vl-wordpress
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: observer
+  namespace: vl-wordpress
+rules:
+  - apiGroups: [&quot;&quot;]
+    resources: [&quot;pods&quot;, &quot;services&quot;, &quot;persistentvolumeclaims&quot;]
+    verbs: [&quot;get&quot;, &quot;list&quot;, &quot;watch&quot;]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: observer
+  namespace: vl-wordpress
+subjects:
+  - kind: ServiceAccount
+    name: observer
+    namespace: vl-wordpress
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: observer
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: db
+  namespace: vl-wordpress
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: db}
+  template:
+    metadata:
+      labels: {app: db}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: db
+          image: mariadb:11.4
+          env:
+            - {name: MARIADB_DATABASE, value: wordpress}
+            - {name: MARIADB_USER, value: wordpress}
+            - name: MARIADB_PASSWORD
+              valueFrom: {secretKeyRef: {name: db-credentials, key: password}}
+            - name: MARIADB_ROOT_PASSWORD
+              valueFrom: {secretKeyRef: {name: db-credentials, key: root}}
+          ports:
+            - {containerPort: 3306}
+          readinessProbe:
+            exec:
+              command: [&quot;healthcheck.sh&quot;, &quot;--connect&quot;, &quot;--innodb_initialized&quot;]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+          volumeMounts:
+            - {name: db, mountPath: /var/lib/mysql}
+      volumes:
+        - name: db
+          persistentVolumeClaim: {claimName: db}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: vl-wordpress
+spec:
+  selector: {app: db}
+  ports:
+    - {port: 3306, targetPort: 3306}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wordpress
+  namespace: vl-wordpress
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: wordpress}
+  template:
+    metadata:
+      labels: {app: wordpress}
+    spec:
+      serviceAccountName: wordpress
+      automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: {app: wordpress}
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: wordpress
+          image: wordpress:php8.3-apache
+          env:
+            - {name: WORDPRESS_DB_HOST, value: &quot;db:3306&quot;}
+            - {name: WORDPRESS_DB_NAME, value: wordpress}
+            - {name: WORDPRESS_DB_USER, value: wordpress}
+            - name: WORDPRESS_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: db-credentials, key: password}}
+          ports:
+            - {containerPort: 80}
+          readinessProbe:
+            httpGet: {path: /wp-login.php, port: 80}
+            initialDelaySeconds: 8
+            periodSeconds: 5
+            failureThreshold: 12
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+          volumeMounts:
+            - {name: wordpress, mountPath: /var/www/html}
+      volumes:
+        - name: wordpress
+          persistentVolumeClaim: {claimName: wordpress}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wordpress
+  namespace: vl-wordpress
+spec:
+  type: NodePort
+  selector: {app: wordpress}
+  ports:
+    - {port: 80, targetPort: 80, nodePort: 30080}
+</pre></div></details><details><summary>Fichier complet : kube-deploy.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/kube-deploy.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+cd &quot;$(dirname &quot;$0&quot;)&quot;
+master=${1:?}; w1=${2:?}; w2=${3:?}
+export KUBECONFIG=/etc/kubernetes/admin.conf
+kubectl wait --for=condition=Ready node/vl-master node/vl-worker1 node/vl-worker2 --timeout=240s
+kubectl get nodes -o wide
+bash nfs.sh /srv/vl-cluster/k8s-wp &quot;$master&quot; &quot;$w1&quot; &quot;$w2&quot;
+# Pinned upstream NFS CSI manifests include the controller/node RBAC.
+curl -fsSL https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/v4.12.1/deploy/install-driver.sh -o /tmp/vl-nfs-csi.sh
+bash /tmp/vl-nfs-csi.sh v4.12.1
+kubectl -n kube-system rollout status deployment/csi-nfs-controller --timeout=180s
+kubectl -n kube-system rollout status daemonset/csi-nfs-node --timeout=180s
+kubectl create namespace vl-wordpress --dry-run=client -o yaml | kubectl apply -f -
+umask 077
+install -d -m 700 /root/vl-cluster-secrets
+for file in k8s-db k8s-root; do
+ [[ -s /root/vl-cluster-secrets/$file ]] || openssl rand -hex 20 &gt; &quot;/root/vl-cluster-secrets/$file&quot;
+done
+# Remove trailing newline in file-based secrets.
+kubectl -n vl-wordpress get secret db-credentials &gt;/dev/null 2&gt;&amp;1 || kubectl -n vl-wordpress create secret generic db-credentials --from-literal=password=&quot;$(cat /root/vl-cluster-secrets/k8s-db)&quot; --from-literal=root=&quot;$(cat /root/vl-cluster-secrets/k8s-root)&quot;
+sed &quot;s/__MASTER__/$master/g&quot; k8s-wordpress.yml &gt; /root/vl-k8s-wordpress.yml
+kubectl apply -f /root/vl-k8s-wordpress.yml
+kubectl -n vl-wordpress rollout status deployment/db --timeout=240s
+kubectl -n vl-wordpress rollout status deployment/wordpress --timeout=240s
+kubectl -n vl-wordpress scale deployment/wordpress --replicas=2
+kubectl -n vl-wordpress rollout status deployment/wordpress --timeout=240s
+kubectl -n vl-wordpress get pods -o wide
+kubectl -n vl-wordpress get pvc
+mapfile -t pods &lt; &lt;(kubectl -n vl-wordpress get pods -l app=wordpress -o jsonpath=&#39;{range .items[*]}{.metadata.name}{&quot;\n&quot;}{end}&#39;)
+[[ ${#pods[@]} == 2 ]]
+kubectl -n vl-wordpress exec &quot;${pods[0]}&quot; -- sh -c &#39;echo &quot;VirtualLab RWX proof&quot; &gt; /var/www/html/vl-proof.txt&#39;
+kubectl -n vl-wordpress exec &quot;${pods[1]}&quot; -- grep -Fx &#39;VirtualLab RWX proof&#39; /var/www/html/vl-proof.txt
+kubectl -n vl-wordpress exec &quot;${pods[0]}&quot; -- rm /var/www/html/vl-proof.txt
+kubectl get pv
+kubectl auth can-i list pods --as=system:serviceaccount:vl-wordpress:observer -n vl-wordpress
+if kubectl auth can-i get secrets --as=system:serviceaccount:vl-wordpress:observer -n vl-wordpress; then echo &#39;Unexpected secret access&#39;; exit 1; fi
+bash proxy.sh k8s &quot;$w1&quot; &quot;$w2&quot;
+for ip in &quot;$w1&quot; &quot;$w2&quot;; do curl -fsSL --max-time 15 &quot;http://$ip:30080/wp-login.php&quot; -o /dev/null; done
+curl -fsSL --max-time 15 http://127.0.0.1/wp-login.php -o /tmp/vl-k8s-http.html
+grep -qi wordpress /tmp/vl-k8s-http.html
+echo &#39;PASS Kubernetes: nodes Ready, DB + 2 WordPress, persistent storage, RBAC and HTTP&#39;
+</pre></div></details><label class="confirm"><input type="checkbox" data-step="7"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-8"><div class="step-heading"><span class="step-number">8</span><div><p class="eyebrow">ÉTAPE 8 / 9</p><h2>RBAC et services</h2></div></div><p>RBAC limite l&#39;accès à l&#39;API. Le compte observer peut lister les Pods mais pas les Secrets. WordPress n&#39;a pas besoin de jeton API.</p><div class="place">MASTER · root</div><h3>Tester les autorisations</h3><div class="code"><button class="copy" type="button">Copier</button><pre>kubectl auth can-i list pods --as=system:serviceaccount:vl-wordpress:observer -n vl-wordpress
+kubectl auth can-i get secrets --as=system:serviceaccount:vl-wordpress:observer -n vl-wordpress
+kubectl -n vl-wordpress get role,rolebinding,serviceaccount</pre></div><h3>Observer le réseau et les endpoints</h3><div class="code"><button class="copy" type="button">Copier</button><pre>kubectl -n vl-wordpress get svc wordpress
+kubectl -n vl-wordpress get endpointslices -l kubernetes.io/service-name=wordpress
+kubectl -n vl-wordpress get pods -o wide</pre></div><div class="expected"><strong>Résultat attendu</strong><p>yes puis no ; NodePort 30080 privé ; MariaDB ClusterIP uniquement.</p></div><label class="confirm"><input type="checkbox" data-step="8"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-9"><div class="step-heading"><span class="step-number">9</span><div><p class="eyebrow">ÉTAPE 9 / 9</p><h2>Load balancing et persistance</h2></div></div><p>Nginx sur le master transfère vers les deux NodePorts privés, puis le Service distribue vers les Pods Ready. C&#39;est un proxy de laboratoire, pas un NodeBalancer managé.</p><div class="place">MASTER + navigateur</div><h3>Tester les trois points</h3><div class="code"><button class="copy" type="button">Copier</button><pre>curl -fsSL --max-time 15 http://WORKER1_PRIVATE_IP:30080/wp-login.php -o /dev/null
+curl -fsSL --max-time 15 http://WORKER2_PRIVATE_IP:30080/wp-login.php -o /dev/null
+curl -fsSL --max-time 15 http://127.0.0.1/wp-login.php -o /dev/null</pre></div><h3>Recréer un Pod</h3><div class="code"><button class="copy" type="button">Copier</button><pre>POD=$(kubectl -n vl-wordpress get pods -l app=wordpress -o jsonpath=&#39;{.items[0].metadata.name}&#39;)
+kubectl -n vl-wordpress delete pod &quot;$POD&quot;
+kubectl -n vl-wordpress rollout status deployment/wordpress --timeout=180s
+kubectl -n vl-wordpress get pods,pvc -o wide</pre></div><div class="expected"><strong>Résultat attendu</strong><p>Site via http://MASTER_PUBLIC_IP/. Le Pod est remplacé, PVC toujours Bound. Fermer l&#39;ancien port 80 du worker1. Base, NFS et control plane ne sont pas HA.</p></div><details><summary>Fichier complet : proxy.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/proxy.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+export DEBIAN_FRONTEND=noninteractive
+phase=${1:?}
+shift
+apt-get update
+apt-get install -y nginx
+if [[ $phase == swarm ]]; then
+ upstream=&#39;server 127.0.0.1:8080;&#39;
+elif [[ $phase == k8s ]]; then
+ upstream=&quot;server $1:30080; server $2:30080;&quot;
+else exit 1; fi
+cat &gt; /etc/nginx/sites-available/vl-cluster &lt;&lt;EOF
+upstream vl_wordpress { $upstream }
+server {
+ listen 80 default_server;
+ server_name _;
+ location / {
+  proxy_pass http://vl_wordpress;
+  proxy_set_header Host \$http_host;
+  proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto \$scheme;
+ }
+}
+EOF
+# Dedicated lab machine only. Refuse unrelated nginx sites.
+for s in /etc/nginx/sites-enabled/*; do
+ [[ ! -e &quot;$s&quot; || $(basename &quot;$s&quot;) == default || $(basename &quot;$s&quot;) == vl-cluster ]] || { echo &quot;Existing nginx site: $s&quot;; exit 1; }
+done
+rm -f /etc/nginx/sites-enabled/default
+ln -sfn /etc/nginx/sites-available/vl-cluster /etc/nginx/sites-enabled/vl-cluster
+nginx -t
+systemctl enable --now nginx
+systemctl reload nginx
+</pre></div></details><label class="confirm"><input type="checkbox" data-step="9"> J'ai vérifié le résultat.</label></section><div class="card"><h2>Documentation et validation</h2><p><a href="https://v1-35.docs.kubernetes.io/docs/setup/production-environment/tools/kubeadm/install-kubeadm/">kubeadm</a> · <a href="https://github.com/flannel-io/flannel">Flannel</a> · <a href="https://github.com/kubernetes-csi/csi-driver-nfs">NFS CSI</a> · <a href="https://github.com/ELMRABET-Abdelali/virtuallab/actions">Tests GitHub</a></p><p>Résultats attendus pédagogiques, pas une supervision live.</p><a class="primary" href="/docker">Retour à Docker</a></div></main></div><footer>VirtualLab · Kubernetes · <a href="/">Cours principal</a> · <a href="/lxc">LXC</a></footer><script src="/cluster.js"></script></body></html>

@@ -1,0 +1,323 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VirtualLab — Docker & Swarm</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/cluster.css"></head><body data-phase="docker"><header><a class="brand" href="/docker"><span class="logo">DK</span> Docker & Swarm</a><span class="label">ATELIER INDÉPENDANT</span><a class="repo" href="https://github.com/ELMRABET-Abdelali/virtuallab/tree/main/cluster">GitHub ↗</a></header><div class="layout"><aside><p class="eyebrow">PARCOURS PRATIQUE</p><nav><a href="#setup">Installation automatique</a><a href="#network">Réseau et ports</a><a href="#step-1"><span>01</span>Installer Docker</a><a href="#step-2"><span>02</span>Portainer CE</a><a href="#step-3"><span>03</span>Apache : conteneur et volume</a><a href="#step-4"><span>04</span>MariaDB + phpMyAdmin à la main</a><a href="#step-5"><span>05</span>Docker Compose : WordPress</a><a href="#step-6"><span>06</span>Créer Swarm à deux nœuds</a><a href="#step-7"><span>07</span>Stack WordPress sur les deux machines</a><a href="/K8S">Kubernetes →</a></nav><div class="progress"><span id="progressText">0 / 7</span><progress id="progressBar" max="7" value="0"></progress><small>Suivi personnel, non connecté au serveur.</small></div></aside><main><div class="hero"><p class="eyebrow">VIRTUALLAB · DOCKER & SWARM</p><h1>Du premier conteneur<br>au cluster Swarm.</h1><p>Docker, Portainer, Apache, MariaDB, phpMyAdmin, Compose, puis WordPress sur deux hôtes Swarm.</p><a class="primary" href="#setup">Commencer →</a></div><div class="card"><h2>Architecture finale</h2><svg viewBox="0 0 660 270" class="architecture" role="img" aria-label="Architecture réseau Swarm"><rect x="200" y="5" width="260" height="36" rx="7" fill="#e5eefb" stroke="#8daed7"/><text x="330" y="28" text-anchor="middle">IP publique WORKER1 :80</text><path d="M330 41V58" stroke="#5684a8" stroke-width="2"/><rect x="95" y="58" width="470" height="52" rx="8" fill="#e5eefb" stroke="#8daed7"/><text x="330" y="79" text-anchor="middle" font-weight="bold">WORKER1 · Nginx · Swarm routing mesh</text><text x="330" y="99" text-anchor="middle">VPC privé · overlay / ingress · NFS partagé</text><path d="M330 110V130H165V145M330 130H495V145" stroke="#5684a8" fill="none" stroke-width="2"/><rect x="8" y="145" width="307" height="108" rx="8" fill="#edf7ef" stroke="#87b398"/><text x="20" y="167" font-weight="bold">WORKER1 · manager</text><rect x="20" y="180" width="283" height="27" rx="4" fill="white"/><text x="30" y="199">WordPress 1 · fichiers partagés</text><rect x="20" y="215" width="283" height="27" rx="4" fill="#fff3df"/><text x="30" y="234">MariaDB · disque local</text><rect x="345" y="145" width="307" height="108" rx="8" fill="#edf7ef" stroke="#87b398"/><text x="357" y="167" font-weight="bold">WORKER2 · worker</text><rect x="357" y="180" width="283" height="27" rx="4" fill="white"/><text x="367" y="199">WordPress 2 · fichiers partagés</text><text x="498" y="235" text-anchor="middle">Réseau interne uniquement</text></svg><p>Une IP publique pour le site, réseau cluster privé. Deux réplicas WordPress ; pas de haute disponibilité de la base, du NFS ou du control plane.</p></div><section id="network"><div class="card"><h2>Akamai : réseau et pare-feu</h2><p>Créer 3 VM Ubuntu 24.04 x86-64 dans la même région et le même VPC (exemple 192.168.50.0/24). Chaque VM doit avoir accès sortant Internet. 2 vCPU / 4 Go RAM / 40 Go disque minimum conseillés chacune ; worker1 8 Go préférable pour la DB. Les IP sont des exemples, remplacer par les vraies IP VPC.</p><div class="nodes"><div><b>MASTER</b><small>192.168.50.10</small></div><div><b>WORKER1</b><small>192.168.50.11</small></div><div><b>WORKER2</b><small>192.168.50.12</small></div></div><p>Cloud Firewall : entrée DROP, sortie ACCEPT. Autoriser le trafic entre les 3 IP privées sur le VPC dédié (option simple), ou les ports suivants. Appliquer aussi aux règles IPv6. Ne pas ouvrir les ports cluster à 0.0.0.0/0.</p><div class="tablewrap"><table><tr><th>Port</th><th>Destination</th><th>Source</th></tr><tr><td>22 TCP</td><td>3 VM</td><td>IP enseignant /32 ; master privé vers workers</td></tr><tr><td>9443 TCP</td><td>worker1</td><td>IP enseignant /32 seulement</td></tr><tr><td>80 TCP</td><td>worker1 en Swarm, master en K8s</td><td>Public pour démo ; fermer ancien accès</td></tr><tr><td>2377 TCP</td><td>Swarm manager</td><td>worker2 privé</td></tr><tr><td>7946 TCP/UDP, 4789 UDP</td><td>Swarm</td><td>2 nœuds privés</td></tr><tr><td>6443 TCP</td><td>master</td><td>workers privés</td></tr><tr><td>10250 TCP</td><td>3 nœuds K8s</td><td>nœuds privés</td></tr><tr><td>8472 UDP</td><td>3 nœuds K8s</td><td>nœuds privés (Flannel)</td></tr><tr><td>2049 TCP</td><td>NFS actif</td><td>nœuds privés</td></tr><tr><td>30080 TCP</td><td>workers K8s</td><td>master privé</td></tr><tr><td>8080 TCP</td><td>Swarm</td><td>local/privé uniquement</td></tr></table></div><p class="muted">etcd 2379–2380, scheduler 10259, controller 10257 locaux au master unique. Ne jamais exposer 3306, NFS, API K8s, overlay ou NodePort. Les règles VPC filtrent parfois le trafic privé aussi. Docker peut contourner certaines règles UFW ; utiliser le firewall cloud. Démo HTTP seulement : TLS à configurer séparément. <a href="https://techdocs.akamai.com/cloud-computing/docs/vpc">Akamai VPC</a> · <a href="https://techdocs.akamai.com/cloud-computing/docs/cloud-firewall">Cloud Firewall</a>.</p></div></section><section class="card" id="setup"><h2>Installation automatique</h2><h3>Option A · Docker sur une seule VM</h3><p>Sur worker1 root, garder tous les conteneurs d'exercice en fonctionnement.</p><div class="code"><button class="copy" type="button">Copier</button><pre>cd /root &amp;&amp; curl -fsSL https://raw.githubusercontent.com/ELMRABET-Abdelali/virtuallab/main/start-docker.sh -o start-docker.sh &amp;&amp; bash start-docker.sh</pre></div><h3>Option B · Deux nœuds Swarm</h3><p>Le master pilote les deux workers par SSH. Mode complet installe Docker et les exercices, puis les arrête (volumes conservés) pour déployer Swarm. Mode Swarm seulement si Docker a déjà été fait.</p><p>Entrer les IP privées VPC réelles, puis copier la commande sur MASTER en root. Au premier lancement, autoriser la clé SSH du master sur les workers (ssh-copy-id si mot de passe autorisé ; sinon via console). Aucune clé privée n'est envoyée à GitHub.</p><div class="ipform"><label>Master IP privée<input id="master" value="192.168.50.10"></label><label>Worker1 IP privée<input id="w1" value="192.168.50.11"></label><label>Worker2 IP privée<input id="w2" value="192.168.50.12"></label><label>Mode<select id="phase"><option value="docker">Docker + Swarm</option><option value="swarm">Swarm seulement</option></select></label></div><div class="code"><button class="copy">Copier</button><pre id="generated">cd /root &amp;&amp; curl -fsSL https://raw.githubusercontent.com/ELMRABET-Abdelali/virtuallab/main/start-cluster.sh -o start-cluster.sh &amp;&amp; bash start-cluster.sh docker 192.168.50.10 192.168.50.11 192.168.50.12</pre></div><p id="iperror" class="muted"></p><p class="muted">Scripts pour machines dédiées. Ne pas relancer aveuglément après une initialisation partielle. Tests multi-VM réels à effectuer sur Akamai. Les téléchargements et versions peuvent varier.</p></section><section class="lesson-step" id="step-1"><div class="step-heading"><span class="step-number">1</span><div><p class="eyebrow">ÉTAPE 1 / 7</p><h2>Installer Docker</h2></div></div><p>Docker Engine exécute les conteneurs ; le client Docker pilote le daemon. Compose est un plugin.</p><div class="place">WORKER1 · root</div><h3>Préparer les fichiers du TP</h3><div class="code"><button class="copy" type="button">Copier</button><pre>apt update
+apt install -y git curl ca-certificates
+if [ -d /root/virtuallab/.git ]; then
+  git -C /root/virtuallab pull --ff-only
+else
+  git clone https://github.com/ELMRABET-Abdelali/virtuallab.git /root/virtuallab
+fi
+cd /root/virtuallab/cluster</pre></div><h3>Ajouter le dépôt officiel</h3><div class="code"><button class="copy" type="button">Copier</button><pre>apt update
+apt install -y ca-certificates curl openssl nfs-common
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+echo &quot;deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable&quot; &gt; /etc/apt/sources.list.d/docker.list
+apt update</pre></div><h3>Installer et vérifier</h3><div class="code"><button class="copy" type="button">Copier</button><pre>apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+systemctl enable --now docker
+docker version
+docker compose version
+docker run --rm hello-world</pre></div><div class="expected"><strong>Résultat attendu</strong><p>Hello from Docker!, Client et Server, version Compose.</p></div><details><summary>Fichier complet : docker-install.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/docker-install.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+source /etc/os-release
+[[ $ID == ubuntu &amp;&amp; $VERSION_ID == 24.04 &amp;&amp; $EUID == 0 ]] || { echo &quot;Ubuntu 24.04 root required&quot;; exit 1; }
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y ca-certificates curl openssl nfs-common
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+echo &quot;deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable&quot; &gt; /etc/apt/sources.list.d/docker.list
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+systemctl enable --now docker
+docker version
+docker compose version
+docker run --rm hello-world
+</pre></div></details><label class="confirm"><input type="checkbox" data-step="1"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-2"><div class="step-heading"><span class="step-number">2</span><div><p class="eyebrow">ÉTAPE 2 / 7</p><h2>Portainer CE</h2></div></div><p>Le socket permet à Portainer de gérer Docker. Le volume conserve la configuration. Le mot de passe admin est une clé aléatoire privée, pas une licence : CE n&#39;en exige pas.</p><div class="place">WORKER1 · root puis navigateur</div><h3>Préparer le volume et le mot de passe</h3><div class="code"><button class="copy" type="button">Copier</button><pre>umask 077
+install -d -m 700 /root/vl-cluster-secrets
+openssl rand -hex 18 &gt; /root/vl-cluster-secrets/portainer
+docker volume create vl-portainer</pre></div><h3>Démarrer Portainer</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker run -d --name vl-portainer --restart=unless-stopped -p 9443:9443 \
+ -v /var/run/docker.sock:/var/run/docker.sock \
+ -v vl-portainer:/data \
+ -v /root/vl-cluster-secrets/portainer:/run/portainer-password:ro \
+ portainer/portainer-ce:lts --admin-password-file /run/portainer-password</pre></div><h3>Vérifier et récupérer le mot de passe localement</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker ps --filter name=vl-portainer
+curl -kfsS https://127.0.0.1:9443/api/status
+cat /root/vl-cluster-secrets/portainer</pre></div><div class="expected"><strong>Résultat attendu</strong><p>Ouvrir https://WORKER1_PUBLIC_IP:9443 après avoir autorisé votre IP uniquement au pare-feu. Login admin + mot de passe généré. Choisir l&#39;environnement local. Certificat auto-signé : vérifier l&#39;hôte.</p></div><details><summary>Fichier complet : portainer.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/portainer.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+umask 077
+install -d -m 700 /root/vl-cluster-secrets
+[[ -s /root/vl-cluster-secrets/portainer ]] || openssl rand -hex 18 &gt; /root/vl-cluster-secrets/portainer
+docker volume create vl-portainer
+docker run -d --name vl-portainer --restart=unless-stopped -p 9443:9443 \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v vl-portainer:/data \
+  -v /root/vl-cluster-secrets/portainer:/run/portainer-password:ro \
+  portainer/portainer-ce:lts --admin-password-file /run/portainer-password
+echo &quot;Portainer CE: https://WORKER1_PUBLIC_IP:9443 — admin&quot;
+echo &quot;Read initial password locally: cat /root/vl-cluster-secrets/portainer&quot;
+for i in $(seq 1 20); do
+ if curl -kfsS --max-time 3 https://127.0.0.1:9443/api/status &gt;/dev/null; then echo &#39;PASS Portainer HTTPS&#39;; exit 0; fi
+ echo &quot;Portainer initialization ($i/20)&quot;; sleep 2
+done
+docker logs --tail 30 vl-portainer
+exit 1
+</pre></div></details><label class="confirm"><input type="checkbox" data-step="2"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-3"><div class="step-heading"><span class="step-number">3</span><div><p class="eyebrow">ÉTAPE 3 / 7</p><h2>Apache : conteneur et volume</h2></div></div><p>Le volume est indépendant du cycle de vie du conteneur. On crée un fichier, puis on démontre sa persistance.</p><div class="place">WORKER1 · terminal ou Portainer</div><h3>Préparer une page</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker volume create vl-apache
+docker run --rm -v vl-apache:/data alpine:3.22 sh -c &#39;echo &quot;&lt;h1&gt;VirtualLab Docker Apache&lt;/h1&gt;&quot; &gt; /data/index.html&#39;</pre></div><h3>Créer et vérifier Apache</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker run -d --name vl-apache -p 127.0.0.1:8082:80 -v vl-apache:/usr/local/apache2/htdocs:ro httpd:2.4
+docker ps
+curl -fsS http://127.0.0.1:8082/</pre></div><h3>Supprimer puis recréer le conteneur</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker stop vl-apache
+docker rm vl-apache
+docker run -d --name vl-apache -p 127.0.0.1:8082:80 -v vl-apache:/usr/local/apache2/htdocs:ro httpd:2.4
+docker volume inspect vl-apache
+curl -fsS http://127.0.0.1:8082/</pre></div><div class="expected"><strong>Résultat attendu</strong><p>Même page HTML après recréation. Tunnel Windows : ssh -N -L 8082:127.0.0.1:8082 root@WORKER1_PUBLIC_IP ; navigateur http://localhost:8082.</p></div><div class="practice"><h3>Faire le même exercice dans Portainer</h3><p>Local → Volumes → Add volume : <b>vl-ui-apache</b>. Containers → Add container : nom vl-ui-apache, image httpd:2.4. Associer le volume à /usr/local/apache2/htdocs. Publier 8084 vers 80 en local si possible, sinon bloquer ce port au firewall cloud. Deploy the container. Console → Connect (/bin/sh) :</p><div class="code"><button class="copy" type="button">Copier</button><pre>echo &#39;&lt;h1&gt;Bonjour Portainer&lt;/h1&gt;&#39; &gt; /usr/local/apache2/htdocs/index.html</pre></div><p>Ouvrir un tunnel SSH local 8084. Pour la base : Networks → Add network (bridge), Volumes → Add volume, Containers → Add container (mariadb:11.4), renseigner MARIADB_DATABASE, MARIADB_USER, MARIADB_PASSWORD, MARIADB_ROOT_PASSWORD, monter /var/lib/mysql. Aucun port DB. Ajouter phpmyadmin:5.2-apache sur le même réseau, PMA_HOST = nom DB, port local 8085. Utiliser des noms vl-ui-* distincts. Supprimer uniquement ces conteneurs de démo avant la transition Kubernetes, garder les volumes.</p><div class="mock"><b>Portainer — Containers</b><small>Exemple pédagogique, non connecté</small><table><tr><th>Nom</th><th>Image</th><th>État</th></tr><tr><td>vl-apache</td><td>httpd:2.4</td><td>running</td></tr><tr><td>vl-manual-db</td><td>mariadb:11.4</td><td>running</td></tr><tr><td>vl-manual-pma</td><td>phpmyadmin:5.2-apache</td><td>running</td></tr></table></div></div><label class="confirm"><input type="checkbox" data-step="3"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-4"><div class="step-heading"><span class="step-number">4</span><div><p class="eyebrow">ÉTAPE 4 / 7</p><h2>MariaDB + phpMyAdmin à la main</h2></div></div><p>Le réseau bridge fournit la résolution des noms. MariaDB ne publie aucun port ; phpMyAdmin accède à la base par son nom.</p><div class="place">WORKER1 · terminal ou Portainer</div><h3>Créer réseau, volume et identifiants</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker network create vl-manual
+docker volume create vl-manual-db
+umask 077
+p=/root/vl-cluster-secrets/manual.env
+printf &#39;MARIADB_ROOT_PASSWORD=%s\nMARIADB_PASSWORD=%s\nMARIADB_DATABASE=wordpress\nMARIADB_USER=wordpress\n&#39; &quot;$(openssl rand -hex 20)&quot; &quot;$(openssl rand -hex 20)&quot; &gt; &quot;$p&quot;</pre></div><h3>Lancer les deux conteneurs</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker run -d --name vl-manual-db --network vl-manual --env-file &quot;$p&quot; -v vl-manual-db:/var/lib/mysql mariadb:11.4
+docker run -d --name vl-manual-pma --network vl-manual -e PMA_HOST=vl-manual-db -p 127.0.0.1:8083:80 phpmyadmin:5.2-apache</pre></div><h3>Contrôler la base et le réseau</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker network inspect vl-manual
+docker exec vl-manual-db healthcheck.sh --connect --innodb_initialized
+docker exec vl-manual-db sh -c &#39;mariadb -uwordpress -p&quot;$MARIADB_PASSWORD&quot; wordpress -e &quot;SELECT DATABASE();&quot;&#39;
+curl -fsS http://127.0.0.1:8083/ -o /dev/null</pre></div><div class="expected"><strong>Résultat attendu</strong><p>Attendre la base prête ; résultat SQL wordpress. Tunnel local 8083, phpMyAdmin : utilisateur wordpress et mot de passe MARIADB_PASSWORD du fichier privé.</p></div><label class="confirm"><input type="checkbox" data-step="4"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-5"><div class="step-heading"><span class="step-number">5</span><div><p class="eyebrow">ÉTAPE 5 / 7</p><h2>Docker Compose : WordPress</h2></div></div><p>Le YAML décrit trois services, un réseau et deux volumes. WordPress contient Apache ; MariaDB est privé.</p><div class="place">WORKER1 · dossier cluster</div><h3>Créer les secrets de cours et lire le fichier</h3><div class="code"><button class="copy" type="button">Copier</button><pre>cd /root/virtuallab/cluster
+umask 077
+test -s /root/vl-cluster-secrets/compose.env || printf &#39;DB_PASSWORD=%s\nDB_ROOT_PASSWORD=%s\n&#39; &quot;$(openssl rand -hex 20)&quot; &quot;$(openssl rand -hex 20)&quot; &gt; /root/vl-cluster-secrets/compose.env
+cat compose.yml
+docker compose -p vlcompose --env-file /root/vl-cluster-secrets/compose.env -f compose.yml config --quiet</pre></div><h3>Démarrer et vérifier</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker compose -p vlcompose --env-file /root/vl-cluster-secrets/compose.env -f compose.yml up -d --wait
+docker compose -p vlcompose --env-file /root/vl-cluster-secrets/compose.env -f compose.yml ps
+docker volume ls
+docker network ls
+curl -fsSL http://127.0.0.1:8080/wp-login.php -o /dev/null</pre></div><div class="expected"><strong>Résultat attendu</strong><p>3 services, volumes db/wp et réseau backend. Tunnel local 8080 WordPress et 8081 phpMyAdmin. Faire l&#39;installation WordPress dans le navigateur et créer un article.</p></div><details><summary>Fichier complet : compose.yml</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/compose.yml">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: ${DB_PASSWORD:?required}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?required}
+    volumes:
+      - db:/var/lib/mysql
+    networks: [backend]
+    healthcheck:
+      test: [&quot;CMD&quot;, &quot;healthcheck.sh&quot;, &quot;--connect&quot;, &quot;--innodb_initialized&quot;]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+  wordpress:
+    image: wordpress:php8.3-apache
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD:?required}
+    volumes:
+      - wp:/var/www/html
+    networks: [backend]
+    ports: [&quot;127.0.0.1:8080:80&quot;]
+    depends_on:
+      db: {condition: service_healthy}
+  phpmyadmin:
+    image: phpmyadmin:5.2-apache
+    environment:
+      PMA_HOST: db
+    networks: [backend]
+    ports: [&quot;127.0.0.1:8081:80&quot;]
+networks:
+  backend: {}
+volumes:
+  db: {}
+  wp: {}
+</pre></div></details><details><summary>Fichier complet : smoke-compose.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/smoke-compose.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+cd &quot;$(dirname &quot;$0&quot;)&quot;
+umask 077
+install -d -m 700 /root/vl-cluster-secrets
+envfile=/root/vl-cluster-secrets/compose.env
+if [[ ! -s $envfile ]]; then
+ printf &#39;DB_PASSWORD=%s\nDB_ROOT_PASSWORD=%s\n&#39; &quot;$(openssl rand -hex 20)&quot; &quot;$(openssl rand -hex 20)&quot; &gt; &quot;$envfile&quot;
+fi
+docker compose -p vlcompose --env-file &quot;$envfile&quot; -f compose.yml up -d --wait --wait-timeout 180
+for i in $(seq 1 24); do
+ if curl -fsS -L --max-time 5 http://127.0.0.1:8080/wp-login.php -o /tmp/vl-wp.html &amp;&amp; grep -qi wordpress /tmp/vl-wp.html; then
+  curl -fsS --max-time 10 http://127.0.0.1:8081/ -o /dev/null
+  docker compose -p vlcompose --env-file &quot;$envfile&quot; -f compose.yml ps
+  echo &quot;PASS: WordPress and phpMyAdmin HTTP&quot;
+  exit 0
+ fi
+ echo &quot;WordPress initialization ($i/24)&quot;; sleep 5
+done
+docker compose -p vlcompose --env-file &quot;$envfile&quot; -f compose.yml ps
+exit 1
+</pre></div></details><label class="confirm"><input type="checkbox" data-step="5"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-6"><div class="step-heading"><span class="step-number">6</span><div><p class="eyebrow">ÉTAPE 6 / 7</p><h2>Créer Swarm à deux nœuds</h2></div></div><p>L&#39;ancien exercice Compose est arrêté sans supprimer ses volumes. Les nœuds communiquent par leurs IP VPC ; l&#39;hôte manager exporte le dossier NFS.</p><div class="place">WORKER1 manager + WORKER2 worker</div><h3>Sur worker2 : cloner le dépôt comme à l&#39;étape 1 puis installer</h3><div class="code"><button class="copy" type="button">Copier</button><pre>cd /root/virtuallab/cluster
+bash docker-install.sh
+hostnamectl set-hostname vl-worker2</pre></div><h3>Sur worker1 : initialiser</h3><div class="code"><button class="copy" type="button">Copier</button><pre>hostnamectl set-hostname vl-worker1
+cd /root/virtuallab/cluster
+bash swarm-manager.sh WORKER1_PRIVATE_IP WORKER2_PRIVATE_IP
+docker swarm join-token worker</pre></div><h3>Sur worker2 : joindre avec le vrai jeton</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker swarm join --token JETON_WORKER --advertise-addr WORKER2_PRIVATE_IP --listen-addr WORKER2_PRIVATE_IP:2377 --data-path-addr WORKER2_PRIVATE_IP WORKER1_PRIVATE_IP:2377
+install -d -m 700 /root/vl-cluster-secrets
+docker info --format &#39;{{.Swarm.NodeID}}&#39; &gt; /root/vl-cluster-secrets/swarm-node</pre></div><h3>Sur worker1 : vérifier</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker node ls
+docker network ls
+exportfs -v</pre></div><div class="expected"><strong>Résultat attendu</strong><p>Deux nœuds Ready, un Leader, un worker. NFS limité aux deux IP privées. Jeton Swarm confidentiel.</p></div><details><summary>Fichier complet : swarm-manager.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/swarm-manager.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+cd &quot;$(dirname &quot;$0&quot;)&quot;
+manager=${1:?}; worker=${2:?}
+[[ $(docker info --format &#39;{{.Swarm.LocalNodeState}}&#39;) == inactive ]] || { echo &#39;Existing swarm: stop, do not overwrite&#39;; exit 1; }
+if [[ -s /root/vl-cluster-secrets/compose.env ]]; then docker compose -p vlcompose --env-file /root/vl-cluster-secrets/compose.env -f compose.yml down; fi
+for name in vl-apache vl-manual-db vl-manual-pma; do
+ if docker container inspect &quot;$name&quot; &gt;/dev/null 2&gt;&amp;1; then docker rm -f &quot;$name&quot;; fi
+done
+if docker network inspect vl-manual &gt;/dev/null 2&gt;&amp;1; then docker network rm vl-manual; fi
+# Preserve manual/Compose data and Portainer.
+bash nfs.sh /srv/vl-cluster/swarm-wp &quot;$manager&quot; &quot;$worker&quot;
+install -d -m 755 /srv/vl-cluster/swarm-db
+docker swarm init --advertise-addr &quot;$manager&quot; --listen-addr &quot;$manager:2377&quot; --data-path-addr &quot;$manager&quot; &gt;/dev/null
+install -d -m 700 /root/vl-cluster-secrets
+docker info --format &#39;{{.Swarm.NodeID}}&#39; &gt; /root/vl-cluster-secrets/swarm-node
+docker node update --label-add vl_db=true self
+docker node ls
+</pre></div></details><details><summary>Fichier complet : nfs.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/nfs.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+export DEBIAN_FRONTEND=noninteractive
+dir=${1:?} ; shift
+[[ $dir == /srv/vl-cluster/swarm-wp || $dir == /srv/vl-cluster/k8s-wp ]]
+[[ $# == 2 || $# == 3 ]]
+apt-get update
+apt-get install -y nfs-kernel-server nfs-common
+install -d -m 755 &quot;$dir&quot; /etc/exports.d
+# no_root_squash is deliberately limited to these dedicated lab node IPs:
+# the WordPress entrypoint and CSI need to manage file ownership.
+{ printf &#39;%s&#39; &quot;$dir&quot;; for peer in &quot;$@&quot;; do printf &#39; %s(rw,sync,no_subtree_check,no_root_squash)&#39; &quot;$peer&quot;; done; printf &#39;\n&#39;; } &gt; &quot;/etc/exports.d/vl-$(basename &quot;$dir&quot;).exports&quot;
+systemctl enable --now nfs-server
+exportfs -ra
+exportfs -v
+</pre></div></details><label class="confirm"><input type="checkbox" data-step="6"> J'ai vérifié le résultat.</label></section><section class="lesson-step" id="step-7"><div class="step-heading"><span class="step-number">7</span><div><p class="eyebrow">ÉTAPE 7 / 7</p><h2>Stack WordPress sur les deux machines</h2></div></div><p>Deux réplicas WordPress partagent le NFS. Une seule base MariaDB reste sur le disque de worker1. Le script attend la première réplique avant de lancer la seconde.</p><div class="place">WORKER1 manager</div><h3>Déployer la stack</h3><div class="code"><button class="copy" type="button">Copier</button><pre>cd /root/virtuallab/cluster
+cat swarm.yml
+bash swarm-deploy.sh WORKER1_PRIVATE_IP</pre></div><h3>Observer la distribution</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker stack services vlwp
+docker service ps vlwp_wordpress
+docker secret ls
+curl -fsSL http://127.0.0.1/wp-login.php -o /dev/null</pre></div><h3>Démonstration de scaling</h3><div class="code"><button class="copy" type="button">Copier</button><pre>docker service scale vlwp_wordpress=1
+docker service ps vlwp_wordpress
+docker service scale vlwp_wordpress=2
+docker service ps vlwp_wordpress</pre></div><div class="expected"><strong>Résultat attendu</strong><p>WordPress 2/2, une tâche par nœud ; DB 1/1. Le script teste un fichier écrit sur NFS et lu via HTTP. Site http://WORKER1_PUBLIC_IP/. Portainer peut inspecter le manager local ; ne pas exposer Docker API ou DB.</p></div><details><summary>Fichier complet : swarm.yml</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/swarm.yml">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>version: &quot;3.8&quot;
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD_FILE: /run/secrets/vl_db
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/vl_db_root
+    secrets: [vl_db, vl_db_root]
+    volumes:
+      - /srv/vl-cluster/swarm-db:/var/lib/mysql
+    networks: [backend]
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [&quot;node.labels.vl_db == true&quot;]
+  wordpress:
+    image: wordpress:php8.3-apache
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_PASSWORD_FILE: /run/secrets/vl_db
+    secrets: [vl_db]
+    volumes:
+      - shared:/var/www/html
+    networks: [backend]
+    ports:
+      - target: 80
+        published: 8080
+        protocol: tcp
+        mode: ingress
+    deploy:
+      replicas: 1
+      placement:
+        max_replicas_per_node: 1
+      update_config:
+        parallelism: 1
+        order: stop-first
+networks:
+  backend:
+    driver: overlay
+volumes:
+  shared:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: &quot;addr=${NFS_IP},rw,nfsvers=4&quot;
+      device: &quot;:/srv/vl-cluster/swarm-wp&quot;
+secrets:
+  vl_db:
+    external: true
+  vl_db_root:
+    external: true
+</pre></div></details><details><summary>Fichier complet : swarm-deploy.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/swarm-deploy.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+cd &quot;$(dirname &quot;$0&quot;)&quot;
+export NFS_IP=${1:?}
+umask 077
+for name in vl_db vl_db_root; do
+ if ! docker secret inspect &quot;$name&quot; &gt;/dev/null 2&gt;&amp;1; then
+  [[ -s /root/vl-cluster-secrets/$name ]] || openssl rand -hex 20 &gt; &quot;/root/vl-cluster-secrets/$name&quot;
+  docker secret create &quot;$name&quot; &quot;/root/vl-cluster-secrets/$name&quot; &gt;/dev/null
+ fi
+done
+docker stack config -c swarm.yml &gt;/dev/null
+docker stack deploy -c swarm.yml vlwp
+ready(){
+ local expected=$1
+ for i in $(seq 1 30); do
+  echo &quot;Swarm readiness ($i/30)&quot;
+  docker stack services vlwp
+  if [[ $(docker service ls --filter name=vlwp_wordpress --format &#39;{{.Replicas}}&#39;) == &quot;$expected/$expected&quot; &amp;&amp; $(docker service ls --filter name=vlwp_db --format &#39;{{.Replicas}}&#39;) == 1/1 ]] &amp;&amp; curl -fsSL --max-time 5 http://127.0.0.1:8080/wp-login.php -o /tmp/vl-swarm.html &amp;&amp; grep -qi wordpress /tmp/vl-swarm.html; then return 0; fi
+  sleep 4
+ done
+ docker stack ps --no-trunc vlwp
+ return 1
+}
+ready 1
+docker service scale vlwp_wordpress=2 --detach=true
+ready 2
+docker service ps vlwp_wordpress --filter desired-state=running
+probe=$(mktemp /srv/vl-cluster/swarm-wp/vl-proof-XXXXXX.txt)
+trap &#39;rm -f -- &quot;$probe&quot;&#39; EXIT
+printf &#39;VirtualLab shared NFS proof\n&#39; &gt; &quot;$probe&quot;
+chmod 644 &quot;$probe&quot;
+curl -fsS --max-time 10 &quot;http://127.0.0.1:8080/$(basename &quot;$probe&quot;)&quot; | grep -Fx &#39;VirtualLab shared NFS proof&#39;
+[[ $(docker service ps vlwp_wordpress --filter desired-state=running --format &#39;{{.Node}}&#39; | sort -u | wc -l) == 2 ]]
+bash proxy.sh swarm
+curl -fsSL --max-time 10 http://127.0.0.1/wp-login.php -o /dev/null
+echo &#39;PASS Swarm: 2/2 WordPress, 1/1 DB, HTTP proxy&#39;
+</pre></div></details><details><summary>Fichier complet : proxy.sh</summary><p><a href="https://github.com/ELMRABET-Abdelali/virtuallab/blob/main/cluster/proxy.sh">GitHub</a></p><div class="code"><button class="copy" type="button">Copier</button><pre>#!/bin/bash
+set -Eeuo pipefail
+export DEBIAN_FRONTEND=noninteractive
+phase=${1:?}
+shift
+apt-get update
+apt-get install -y nginx
+if [[ $phase == swarm ]]; then
+ upstream=&#39;server 127.0.0.1:8080;&#39;
+elif [[ $phase == k8s ]]; then
+ upstream=&quot;server $1:30080; server $2:30080;&quot;
+else exit 1; fi
+cat &gt; /etc/nginx/sites-available/vl-cluster &lt;&lt;EOF
+upstream vl_wordpress { $upstream }
+server {
+ listen 80 default_server;
+ server_name _;
+ location / {
+  proxy_pass http://vl_wordpress;
+  proxy_set_header Host \$http_host;
+  proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto \$scheme;
+ }
+}
+EOF
+# Dedicated lab machine only. Refuse unrelated nginx sites.
+for s in /etc/nginx/sites-enabled/*; do
+ [[ ! -e &quot;$s&quot; || $(basename &quot;$s&quot;) == default || $(basename &quot;$s&quot;) == vl-cluster ]] || { echo &quot;Existing nginx site: $s&quot;; exit 1; }
+done
+rm -f /etc/nginx/sites-enabled/default
+ln -sfn /etc/nginx/sites-available/vl-cluster /etc/nginx/sites-enabled/vl-cluster
+nginx -t
+systemctl enable --now nginx
+systemctl reload nginx
+</pre></div></details><label class="confirm"><input type="checkbox" data-step="7"> J'ai vérifié le résultat.</label></section><div class="card"><h2>Documentation et validation</h2><p><a href="https://docs.docker.com/engine/install/ubuntu/">Docker Engine</a> · <a href="https://docs.docker.com/engine/swarm/swarm-tutorial/">Swarm</a> · <a href="https://docs.portainer.io/start/install-ce/server/docker/linux">Portainer</a> · <a href="https://github.com/ELMRABET-Abdelali/virtuallab/actions">Tests GitHub</a></p><p>Résultats attendus pédagogiques, pas une supervision live.</p><a class="primary" href="/K8S">Passer à Kubernetes →</a></div></main></div><footer>VirtualLab · Docker & Swarm · <a href="/">Cours principal</a> · <a href="/lxc">LXC</a></footer><script src="/cluster.js"></script></body></html>
